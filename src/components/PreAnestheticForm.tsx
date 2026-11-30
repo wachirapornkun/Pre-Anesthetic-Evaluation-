@@ -59,6 +59,7 @@ import {
   getMissingAutoProblems,
   getPostOpVisitCompleteness,
   getTodayIsoDate,
+  hasPremedPresetItem,
   inferPatientGender,
   isProblemListSortedBySeverity,
   MedicationGroup,
@@ -66,6 +67,7 @@ import {
   OxygenSupportData,
   PatientGender,
   PRE_OP_NOT_VISITED_REASON_OPTIONS,
+  PREMED_ANTIBIOTIC_PRESETS,
   PreAnestheticEvaluation,
   PreOpNotVisitedData,
   PreOpNotVisitedReasonKey,
@@ -77,6 +79,7 @@ import {
   SurgeryPostponementReasonKey,
   syncPremedicationWithMedications,
   syncProblemListWithPatientData,
+  togglePremedPresetItem,
   ToothCondition,
   ToothId,
   ToothMarkMode,
@@ -3003,6 +3006,35 @@ export function PreAnestheticForm({
             <p className="text-[11px] text-slate-500">
               ยากลุ่ม Calcium Channel Blocker (CCB) และ Beta-blocker ที่ระบุในหัวข้อ 1.4 Medication จะถูกสั่งเป็นยา Premedication อัตโนมัติในรูปแบบ &quot;ชื่อยา เวลา 06.00 น. เช้าวันผ่าตัด&quot;
             </p>
+
+            {/* Quick-pick Antibiotic (ATB) Premedication presets */}
+            <div className="border border-slate-200 rounded-lg p-2 bg-slate-50/60 space-y-1.5">
+              <div className="text-[11px] font-semibold text-slate-700">
+                ยา Antibiotic (ATB) ด่วน
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {PREMED_ANTIBIOTIC_PRESETS.map((abx) => {
+                  const isSelected = hasPremedPresetItem(pm.items, abx);
+                  return (
+                    <button
+                      key={abx}
+                      type="button"
+                      onClick={() =>
+                        updatePremed({ items: togglePremedPresetItem(pm.items, abx) })
+                      }
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                        isSelected
+                          ? 'bg-blue-50 border-blue-700 text-blue-900 font-semibold'
+                          : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      <span>{isSelected ? '☑' : '☐'}</span>
+                      <span>{abx}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
             <div className="space-y-1.5">
               {pm.items.map((item, idx) => (

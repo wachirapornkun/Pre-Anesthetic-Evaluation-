@@ -82,6 +82,14 @@ export const DEFAULT_OXYGEN_OTHER_PRESETS = [
   'BiPAP / NIV',
 ] as const;
 
+export const PREMED_ANTIBIOTIC_PRESETS = [
+  'Cefazolin 1 gm มา OR',
+  'Cefazolin 2 gm มา OR',
+  'Ceftriaxone 2 gm มา OR',
+  'Metronidazole 500 mg มา OR',
+  'Cefazolin 1 gm IV q 6 hr',
+] as const;
+
 export const DRUG_ADDICTION_OPTIONS = [
   'ยาบ้า',
   'กัญชา',
@@ -1661,6 +1669,24 @@ export function applyMissingAutoPremeds(
     insertPremedLine(items, entry.orderText);
   }
   return normalizePremedSlots(items, false);
+}
+
+export function hasPremedPresetItem(currentItems: string[], preset: string): boolean {
+  const target = preset.trim().toLowerCase();
+  if (!target) return false;
+  return currentItems.some((it) => it.trim().toLowerCase() === target);
+}
+
+export function togglePremedPresetItem(currentItems: string[], preset: string): string[] {
+  const target = preset.trim().toLowerCase();
+  if (!target) return currentItems;
+  if (hasPremedPresetItem(currentItems, preset)) {
+    const remaining = currentItems.filter((it) => it.trim().toLowerCase() !== target);
+    return normalizePremedSlots(remaining, true);
+  }
+  const next = [...currentItems];
+  insertPremedLine(next, preset.trim());
+  return normalizePremedSlots(next, false);
 }
 
 export const FIELD_LIMITS = {

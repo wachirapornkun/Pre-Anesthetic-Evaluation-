@@ -24,13 +24,16 @@ import {
   formatThaiDateBE,
   formatToothMarksSummary,
   GaMethod,
+  hasPremedPresetItem,
   inferPatientGender,
   LaboratoryData,
   OR_ROOM_OPTIONS,
+  PREMED_ANTIBIOTIC_PRESETS,
   PreAnestheticEvaluation,
   RaMethod,
   refreshAutoProblems,
   syncProblemListWithPatientData,
+  togglePremedPresetItem,
   ToothCondition,
   ToothId,
   TriStatus,
@@ -1113,11 +1116,36 @@ export function EditableA4PreOpSheet({
                   <button
                     type="button"
                     onClick={() => updatePremed({ items: [...premedRows, ''] })}
-                    className="text-[10px] text-pblue-700 hover:underline inline-flex items-center gap-0.5"
+                    className="no-print text-[10px] text-pblue-700 hover:underline inline-flex items-center gap-0.5"
                   >
                     <Plus className="w-2.5 h-2.5" />
                     เพิ่มยา
                   </button>
+                </div>
+                <div className="no-print flex flex-wrap items-center gap-1 py-0.5">
+                  <span className="text-[10px] font-semibold text-slate-600 shrink-0">
+                    ATB:
+                  </span>
+                  {PREMED_ANTIBIOTIC_PRESETS.map((abx) => {
+                    const isSelected = hasPremedPresetItem(premedRows, abx);
+                    return (
+                      <button
+                        key={abx}
+                        type="button"
+                        onClick={() =>
+                          updatePremed({ items: togglePremedPresetItem(premedRows, abx) })
+                        }
+                        className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[3px] text-[10px] border transition-colors whitespace-nowrap ${
+                          isSelected
+                            ? 'bg-blue-50 border-blue-700 text-blue-900 font-semibold'
+                            : 'bg-slate-50 border-slate-300 text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        <span>{isSelected ? '☑' : '☐'}</span>
+                        <span>{abx}</span>
+                      </button>
+                    );
+                  })}
                 </div>
                 <div className="space-y-0.5">
                   {premedRows.map((item, idx) => (

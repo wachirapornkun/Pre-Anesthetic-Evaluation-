@@ -3003,6 +3003,20 @@ export default function App() {
               onPrintRecord={handlePrintRecord}
               onCreateNew={handleCreateNew}
               onCreateNewForDate={handleCreateNewForDate}
+              onUpdateAnesthesiaTime={(rec, startTime, endTime) => {
+                const next: PreAnestheticEvaluation = {
+                  ...rec,
+                  formData: {
+                    ...rec.formData,
+                    postAnesthesia: {
+                      ...rec.formData.postAnesthesia,
+                      anesthesiaStartTime: startTime,
+                      anesthesiaEndTime: endTime,
+                    },
+                  },
+                };
+                void saveEvaluationRecord(next, { silentSuccess: true });
+              }}
             />
           </div>
         )}

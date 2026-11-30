@@ -31,7 +31,9 @@ import {
   addDaysToIsoDate,
   compareByDateAndSurgeon,
   compareElectiveSchedule,
+  computeAnesthesiaDurationMinutes,
   computeClinicalSummary,
+  formatAnesthesiaDuration,
   formatBloodGroup,
   formatPostponementReasons,
   formatPreOpNotVisitedReasons,
@@ -61,6 +63,7 @@ import {
 } from '../utils/hospitalPrintEngine';
 import { A4PrintSheet } from './A4PrintSheet';
 import { ThaiDateInput } from './ThaiDateInput';
+import { Time24Input } from './Time24Input';
 
 function getUpdatedMillis(ts: unknown): number {
   if (!ts) return 0;
@@ -96,6 +99,11 @@ interface RegistryViewProps {
   onPrintRecord: (record: PreAnestheticEvaluation) => void;
   onCreateNew: () => void;
   onCreateNewForDate?: (dateOfOperation: string, orRoom?: string, surgeon?: string) => void;
+  onUpdateAnesthesiaTime?: (
+    record: PreAnestheticEvaluation,
+    startTime: string,
+    endTime: string,
+  ) => void;
 }
 
 type DateScope = 'all' | 'upcoming' | 'today' | 'tomorrow' | 'past';
@@ -168,6 +176,7 @@ export function RegistryView({
   onPrintRecord,
   onCreateNew,
   onCreateNewForDate,
+  onUpdateAnesthesiaTime,
 }: RegistryViewProps) {
   const today = getTodayIsoDate();
   const tomorrow = addDaysToIsoDate(today, 1);
@@ -1287,6 +1296,9 @@ export function RegistryView({
                   <th className="py-2.5 px-3 font-semibold whitespace-nowrap">ชื่อ-นามสกุลผู้ป่วย</th>
                   <th className="py-2.5 px-3 font-semibold whitespace-nowrap">การผ่าตัด / ห้อง OR</th>
                   <th className="py-2.5 px-3 font-semibold whitespace-nowrap">ASA / Plan</th>
+                  <th className="py-2.5 px-2.5 font-semibold whitespace-nowrap">
+                    เวลาระงับความรู้สึก (เริ่ม–สิ้นสุด)
+                  </th>
                   <th className="py-2.5 px-2.5 font-semibold whitespace-nowrap text-center">
                     Pre-op
                   </th>
@@ -1452,7 +1464,51 @@ export function RegistryView({
                           )}
                         </td>
 
-                        {/* 6. Pre-op Checklist (single line) */}
+                        {/* 6. Anesthesia Time Start - End (single line) */}
+                        <td className="py-1.5 px-2.5 whitespace-nowrap align-middle">
+                          {(() => {
+                            const startTime =
+                              r.formData?.postAnesthesia?.anesthesiaStartTime ?? '';
+                            const endTime =
+                              r.formData?.postAnesthesia?.anesthesiaEndTime ?? '';
+                            const durMin = computeAnesthesiaDurationMinutes(startTime, endTime);
+                            return (
+                              <div className="inline-flex items-center gap-1">
+                                <Time24Input
+                                  ariaLabel={`เวลาเริ่มระงับความรู้สึก ${r.patientName || r.hn}`}
+                                  placeholder="เริ่ม"
+                                  value={startTime}
+                                  disabled={!onUpdateAnesthesiaTime}
+                                  onChange={(nextStart) =>
+                                    onUpdateAnesthesiaTime?.(r, nextStart, endTime)
+                                  }
+                                  className="w-[80px] bg-white border border-slate-200 rounded px-1.5 py-0.5 text-[11px] font-mono tabular-nums text-slate-800 focus:outline-none focus:border-pblue-400"
+                                />
+                                <span className="text-slate-400 text-[11px]">–</span>
+                                <Time24Input
+                                  ariaLabel={`เวลาสิ้นสุดระงับความรู้สึก ${r.patientName || r.hn}`}
+                                  placeholder="สิ้นสุด"
+                                  value={endTime}
+                                  disabled={!onUpdateAnesthesiaTime}
+                                  onChange={(nextEnd) =>
+                                    onUpdateAnesthesiaTime?.(r, startTime, nextEnd)
+                                  }
+                                  className="w-[80px] bg-white border border-slate-200 rounded px-1.5 py-0.5 text-[11px] font-mono tabular-nums text-slate-800 focus:outline-none focus:border-pblue-400"
+                                />
+                                {durMin !== null && (
+                                  <span
+                                    title={`รวม ${durMin} นาที`}
+                                    className="ml-0.5 inline-flex items-center px-1.5 py-0.5 rounded bg-pblue-50 border border-pblue-200 text-[10px] font-mono tabular-nums font-semibold text-pblue-800"
+                                  >
+                                    {formatAnesthesiaDuration(durMin)}
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })()}
+                        </td>
+
+                        {/* 7. Pre-op Checklist (single line) */}
                         <td className="py-2 px-2.5 text-center whitespace-nowrap align-middle">
                           {preOpDone ? (
                             <button
@@ -1605,7 +1661,7 @@ export function RegistryView({
                     return groupedByWard.map((wGrp) => (
                       <React.Fragment key={wGrp.wardKey}>
                         <tr className="bg-emerald-50/70 border-t border-emerald-200">
-                          <td colSpan={8} className="py-1.5 px-3.5">
+                          <td colSpan={9} className="py-1.5 px-3.5">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex items-center gap-2 text-xs">
                                 <Building2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
@@ -1660,7 +1716,7 @@ export function RegistryView({
                     return (
                       <React.Fragment key={group.date}>
                         <tr className="bg-slate-100/90 border-t-2 border-slate-200">
-                          <td colSpan={8} className="py-2 px-3.5">
+                          <td colSpan={9} className="py-2 px-3.5">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex flex-wrap items-center gap-2 text-xs">
                                 <Calendar className="w-3.5 h-3.5 text-blue-800 shrink-0" />
@@ -1742,7 +1798,7 @@ export function RegistryView({
                               return (
                                 <React.Fragment key={`${group.date}__ward__${wGrp.ward}`}>
                                   <tr className="bg-emerald-50/45 border-t border-emerald-100">
-                                    <td colSpan={8} className="py-1 px-3.5">
+                                    <td colSpan={9} className="py-1 px-3.5">
                                       <div className="flex items-center justify-between gap-2 text-[11px]">
                                         <div className="flex items-center gap-1.5">
                                           <Building2 className="w-3 h-3 text-emerald-700 shrink-0" />
@@ -1788,7 +1844,7 @@ export function RegistryView({
                               return (
                                 <React.Fragment key={`${group.date}__${sGrp.surgeon}`}>
                                   <tr className="bg-slate-50/70 border-t border-slate-200/80">
-                                    <td colSpan={8} className="py-1.5 px-4">
+                                    <td colSpan={9} className="py-1.5 px-4">
                                       <div className="flex flex-wrap items-center justify-between gap-2">
                                         <div className="flex flex-wrap items-center gap-1.5 text-xs">
                                           <UserRound className="w-3.5 h-3.5 text-blue-800 shrink-0" />

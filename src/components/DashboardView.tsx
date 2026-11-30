@@ -634,11 +634,11 @@ export function DashboardView({
       });
     }
 
-    // Age Distribution: <=1, 1-12, 12-65, >65
+    // Age Distribution: <=1, 1-12, 12-64, >=65
     let ageInfant = 0; // <= 1 ปี
     let ageChild = 0; // > 1 - 12 ปี
-    let ageAdult = 0; // > 12 - 65 ปี
-    let ageElderly = 0; // > 65 ปี
+    let ageAdult = 0; // > 12 - 64 ปี
+    let ageElderly = 0; // >= 65 ปี
     let ageUnspecified = 0;
 
     // Gender Distribution: Male / Female / Unspecified
@@ -660,7 +660,7 @@ export function DashboardView({
         ageInfant += 1;
       } else if (ageNum <= 12) {
         ageChild += 1;
-      } else if (ageNum <= 65) {
+      } else if (ageNum < 65) {
         ageAdult += 1;
       } else {
         ageElderly += 1;
@@ -688,8 +688,8 @@ export function DashboardView({
     const ageBrackets: AgeBracketItem[] = [
       { key: 'le1', label: '≤ 1 ปี', subtitle: 'ทารก / Infant', count: ageInfant, color: '#72b1e4' },
       { key: '1to12', label: '1 – 12 ปี', subtitle: 'เด็ก / Pediatric', count: ageChild, color: '#75c69f' },
-      { key: '12to65', label: '12 – 65 ปี', subtitle: 'ผู้ใหญ่ / Adult', count: ageAdult, color: '#e898ba' },
-      { key: 'gt65', label: '> 65 ปี', subtitle: 'ผู้สูงอายุ / Geriatric', count: ageElderly, color: '#e4be5b' },
+      { key: '12to64', label: '12 – 64 ปี', subtitle: 'ผู้ใหญ่ / Adult', count: ageAdult, color: '#e898ba' },
+      { key: 'ge65', label: '≥ 65 ปี', subtitle: 'ผู้สูงอายุ / Geriatric', count: ageElderly, color: '#e4be5b' },
     ];
 
     const genderSegments: DonutSegment[] = [
@@ -1844,7 +1844,7 @@ export function DashboardView({
 
       {/* Patient Demographics Row (Age Brackets & Gender) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        {/* Age Distribution: <=1, 1-12, 12-65, >65 */}
+        {/* Age Distribution: <=1, 1-12, 12-64, >=65 */}
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
           <div className="flex items-start justify-between gap-2">
             <div>
@@ -1852,7 +1852,7 @@ export function DashboardView({
                 สัดส่วนผู้ป่วยแยกตามกลุ่มอายุ
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                แบ่งช่วง ≤ 1 ปี · 1–12 ปี · 12–65 ปี · &gt; 65 ปี
+                แบ่งช่วง ≤ 1 ปี · 1–12 ปี · 12–64 ปี · ≥ 65 ปี
               </p>
             </div>
             <span className="text-xs text-slate-500 font-mono tabular-nums whitespace-nowrap">

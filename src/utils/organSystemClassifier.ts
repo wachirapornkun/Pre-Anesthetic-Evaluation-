@@ -473,6 +473,16 @@ const CLASSIFICATION_RULES: ClassificationRule[] = [
     label: 'Psychiatric / Cognitive',
     re: /\b(?:schizophrenia|depression|bipolar|psychiatric|anxiety)\b|จิตเวช|ซึมเศร้า/i,
   },
+  {
+    system: 'other',
+    label: 'Elderly (ผู้สูงอายุ ≥ 65 ปี)',
+    re: /\b(?:elderly|geriatric)\b|ผู้สูงอายุ/i,
+  },
+  {
+    system: 'other',
+    label: 'Pediatric (ผู้ป่วยเด็ก < 15 ปี)',
+    re: /\bpediatric\b|ผู้ป่วยเด็ก/i,
+  },
 ];
 
 const IGNORE_TOKEN_RE =

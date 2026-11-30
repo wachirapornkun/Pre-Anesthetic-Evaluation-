@@ -2843,7 +2843,7 @@ export default function App() {
         )}
         {(activeTab === 'form' || activeTab === 'post_op') && (
           <div className="bph-screen-only space-y-4">
-            <ClinicalSummaryBar evaluation={currentForm} />
+            <ClinicalSummaryBar evaluation={currentForm} onChange={handleFormChange} />
 
               {/* Unified Patient Form Switcher: Editable A4 Paper / Detailed Form / Post-op */}
               <div className="no-print flex flex-wrap items-center justify-between gap-2">

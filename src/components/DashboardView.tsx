@@ -1,7 +1,11 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Download, FilePlus2, Printer, RotateCcw } from 'lucide-react';
+import { Clock, Download, FilePlus2, Printer, RotateCcw } from 'lucide-react';
 import {
+  AnesthesiaDurationGroupKey,
   AsaClass,
+  classifyAnesthesiaDurationGroup,
+  computeAnesthesiaDurationMinutes,
+  formatAnesthesiaDuration,
   formatPostponementReasons,
   formatPreOpNotVisitedReasons,
   formatThaiDateBE,
@@ -568,6 +572,22 @@ export function DashboardView({
       RA_Epidural_Nerve: 0,
       MAC: 0,
     };
+    const durationAcc: Record<
+      AnesthesiaDurationGroupKey,
+      {
+        totalGroupCases: number;
+        timedCases: number;
+        totalMinutes: number;
+        minMinutes: number | null;
+        maxMinutes: number | null;
+      }
+    > = {
+      GA: { totalGroupCases: 0, timedCases: 0, totalMinutes: 0, minMinutes: null, maxMinutes: null },
+      'GA+RA': { totalGroupCases: 0, timedCases: 0, totalMinutes: 0, minMinutes: null, maxMinutes: null },
+      PNB_RA: { totalGroupCases: 0, timedCases: 0, totalMinutes: 0, minMinutes: null, maxMinutes: null },
+    };
+    let overallTimedCases = 0;
+    let overallTimedMinutes = 0;
 
     filtered.forEach((r) => {
       const ap = r.formData.anestheticPlan;
@@ -617,7 +637,68 @@ export function DashboardView({
         planCounts.RA_Epidural_Nerve += 1;
       }
       if (hasMac) planCounts.MAC += 1;
+
+      const durMin = computeAnesthesiaDurationMinutes(
+        r.formData?.postAnesthesia?.anesthesiaStartTime,
+        r.formData?.postAnesthesia?.anesthesiaEndTime,
+      );
+      if (durMin !== null) {
+        overallTimedCases += 1;
+        overallTimedMinutes += durMin;
+      }
+      const durGroup = classifyAnesthesiaDurationGroup(r);
+      if (durGroup) {
+        const b = durationAcc[durGroup];
+        b.totalGroupCases += 1;
+        if (durMin !== null) {
+          b.timedCases += 1;
+          b.totalMinutes += durMin;
+          b.minMinutes = b.minMinutes === null ? durMin : Math.min(b.minMinutes, durMin);
+          b.maxMinutes = b.maxMinutes === null ? durMin : Math.max(b.maxMinutes, durMin);
+        }
+      }
     });
+
+    const anesthesiaDurationStats = {
+      overallTimedCases,
+      overallAvgMinutes:
+        overallTimedCases > 0 ? Math.round(overallTimedMinutes / overallTimedCases) : null,
+      groups: (
+        [
+          {
+            key: 'GA' as const,
+            label: 'GA',
+            subtitle: 'General Anesthesia อย่างเดียว',
+            barColor: 'bg-pblue-500',
+            badgeClass: 'bg-pblue-50 border-pblue-200 text-pblue-800',
+          },
+          {
+            key: 'GA+RA' as const,
+            label: 'GA + RA',
+            subtitle: 'GA ร่วมกับ Regional Anesthesia',
+            barColor: 'bg-pyellow-500',
+            badgeClass: 'bg-pyellow-50 border-pyellow-200 text-pyellow-800',
+          },
+          {
+            key: 'PNB_RA' as const,
+            label: 'PNB or RA',
+            subtitle: 'Spinal / Epidural / Nerve Block',
+            barColor: 'bg-pgreen-500',
+            badgeClass: 'bg-pgreen-50 border-pgreen-200 text-pgreen-800',
+          },
+        ] as const
+      ).map((meta) => {
+        const b = durationAcc[meta.key];
+        return {
+          ...meta,
+          totalGroupCases: b.totalGroupCases,
+          timedCases: b.timedCases,
+          avgMinutes: b.timedCases > 0 ? Math.round(b.totalMinutes / b.timedCases) : null,
+          minMinutes: b.minMinutes,
+          maxMinutes: b.maxMinutes,
+        };
+      }),
+    };
 
     const anesthesiaDonutSegments: DonutSegment[] = [
       { key: 'GA', label: 'GA (อย่างเดียว)', value: anesthesiaCategory.GA, color: '#72b1e4' },
@@ -1183,6 +1264,7 @@ export function DashboardView({
       anesthesiaCategory,
       anesthesiaDonutSegments,
       planCounts,
+      anesthesiaDurationStats,
       ageBrackets,
       ageUnspecified,
       genderSegments,
@@ -1840,6 +1922,117 @@ export function DashboardView({
             </div>
           </div>
         </div>
+      </div>
+
+      {/* Average Anesthesia Duration by Technique (GA / GA + RA / PNB or RA) */}
+      <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-slate-100">
+          <div className="flex items-start gap-2.5">
+            <div className="p-2 rounded-lg bg-pblue-50 border border-pblue-100 text-pblue-700 shrink-0">
+              <Clock className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">
+                ระยะเวลาการระงับความรู้สึกเฉลี่ย (แยกตาม GA · GA + RA · PNB or RA)
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                คำนวณจากเวลาเริ่มต้น–สิ้นสุดการระงับความรู้สึกที่บันทึกไว้ใต้สรุปผลทางคลินิก
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 text-xs font-mono tabular-nums text-slate-600">
+            <span>
+              บันทึกเวลาแล้ว:{' '}
+              <strong className="text-slate-900">
+                {stats.anesthesiaDurationStats.overallTimedCases}
+              </strong>{' '}
+              / {stats.total} ราย
+            </span>
+            {stats.anesthesiaDurationStats.overallAvgMinutes !== null && (
+              <>
+                <span className="text-slate-300" aria-hidden="true">·</span>
+                <span>
+                  เฉลี่ยรวม:{' '}
+                  <strong className="text-pblue-800">
+                    {formatAnesthesiaDuration(stats.anesthesiaDurationStats.overallAvgMinutes)}
+                  </strong>{' '}
+                  <span className="text-slate-500">
+                    ({stats.anesthesiaDurationStats.overallAvgMinutes} นาที)
+                  </span>
+                </span>
+              </>
+            )}
+          </div>
+        </div>
+
+        {(() => {
+          const maxAvgMinutes = Math.max(
+            1,
+            ...stats.anesthesiaDurationStats.groups.map((g) => g.avgMinutes ?? 0),
+          );
+          return (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {stats.anesthesiaDurationStats.groups.map((grp) => {
+                const barPct =
+                  grp.avgMinutes !== null
+                    ? Math.round((grp.avgMinutes / maxAvgMinutes) * 100)
+                    : 0;
+                return (
+                  <div
+                    key={grp.key}
+                    className="rounded-xl border border-slate-200 bg-slate-50/50 p-4 flex flex-col justify-between gap-3"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded border text-xs font-bold ${grp.badgeClass}`}
+                        >
+                          {grp.label}
+                        </span>
+                        <div className="text-[11px] text-slate-500 mt-1">{grp.subtitle}</div>
+                      </div>
+                      <span className="text-[11px] font-mono tabular-nums text-slate-500 whitespace-nowrap">
+                        {grp.timedCases}/{grp.totalGroupCases} ราย
+                      </span>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      {grp.avgMinutes !== null ? (
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="text-lg font-bold font-mono tabular-nums text-[#243040]">
+                            {formatAnesthesiaDuration(grp.avgMinutes)}
+                          </span>
+                          <span className="text-xs font-mono tabular-nums text-slate-500">
+                            เฉลี่ย {grp.avgMinutes} นาที
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="text-xs text-slate-400 py-1">
+                          ยังไม่มีข้อมูลเวลาเริ่มต้น–สิ้นสุด
+                        </div>
+                      )}
+
+                      <div className="h-2 bg-slate-200/80 rounded-full overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all duration-300 ${grp.barColor}`}
+                          style={{ width: `${grp.avgMinutes !== null ? Math.max(5, barPct) : 0}%` }}
+                        />
+                      </div>
+
+                      {grp.minMinutes !== null && grp.maxMinutes !== null && (
+                        <div className="text-[11px] font-mono tabular-nums text-slate-500 pt-0.5">
+                          ช่วงเวลา: {formatAnesthesiaDuration(grp.minMinutes)} –{' '}
+                          {formatAnesthesiaDuration(grp.maxMinutes)}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })()}
       </div>
 
       {/* Patient Demographics Row (Age Brackets & Gender) */}

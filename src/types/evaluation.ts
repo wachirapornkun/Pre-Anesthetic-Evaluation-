@@ -372,6 +372,8 @@ export interface PostAnesthesiaData {
   complicationDetail: string;
   visitBy: string;
   visitDate: string;
+  anesthesiaStartTime?: string;
+  anesthesiaEndTime?: string;
 }
 
 export const POST_OP_LEFT_COMPLICATIONS = [
@@ -2581,6 +2583,8 @@ export function createEmptyEvaluation(
         complicationDetail: '',
         visitBy: '',
         visitDate: '',
+        anesthesiaStartTime: '',
+        anesthesiaEndTime: '',
       },
       postOpComplication: createEmptyPostOpComplication(),
       surgeryPostponement: createEmptySurgeryPostponement(),
@@ -3128,6 +3132,8 @@ export function sanitizeEvaluationForFirestore(
         complicationDetail: clampStr(fd.postAnesthesia.complicationDetail, 500),
         visitBy: unifiedPostOpVisitor,
         visitDate: unifiedPostOpVisitDate,
+        anesthesiaStartTime: clampStr(fd.postAnesthesia.anesthesiaStartTime ?? '', 32),
+        anesthesiaEndTime: clampStr(fd.postAnesthesia.anesthesiaEndTime ?? '', 32),
       },
       postOpComplication: sanitizedPostOpComplication,
       surgeryPostponement: (() => {
@@ -5960,5 +5966,55 @@ export function isSampleEvaluationRecord(
   return BUILTIN_SAMPLE_CASES.some(
     (sample) => sample.hn === hn && name.startsWith(sample.namePrefix),
   );
+}
+
+export function computeAnesthesiaDurationMinutes(
+  startTime?: string,
+  endTime?: string,
+): number | null {
+  const startMin = parseClockMinutes(startTime);
+  const endMin = parseClockMinutes(endTime);
+  if (startMin === null || endMin === null) return null;
+  const diff = endMin >= startMin ? endMin - startMin : 24 * 60 - startMin + endMin;
+  if (diff <= 0 || diff > 24 * 60) return null;
+  return diff;
+}
+
+export function formatAnesthesiaDuration(minutes: number | null): string {
+  if (minutes === null || !Number.isFinite(minutes) || minutes <= 0) return '-';
+  const rounded = Math.round(minutes);
+  const hrs = Math.floor(rounded / 60);
+  const mins = rounded % 60;
+  if (hrs > 0 && mins > 0) return `${hrs} ชม. ${mins} นาที`;
+  if (hrs > 0) return `${hrs} ชม.`;
+  return `${mins} นาที`;
+}
+
+export type AnesthesiaDurationGroupKey = 'GA' | 'GA+RA' | 'PNB_RA';
+
+export function classifyAnesthesiaDurationGroup(
+  record: PreAnestheticEvaluation,
+): AnesthesiaDurationGroupKey | null {
+  const ap = record.formData?.anestheticPlan;
+  const gaOtherText = (ap?.gaOther || '').trim();
+  const raOtherText = (ap?.raOther || '').trim();
+  const gaOtherIsOnlyMac = /^mac$/i.test(gaOtherText);
+  const raOtherIsOnlyMac = /^mac$/i.test(raOtherText);
+  const hasGa =
+    Boolean(ap?.gaSelected) ||
+    (ap?.gaMethods?.length ?? 0) > 0 ||
+    (Boolean(gaOtherText) && !gaOtherIsOnlyMac);
+  const hasRa =
+    Boolean(ap?.raSelected) ||
+    (ap?.raMethods?.length ?? 0) > 0 ||
+    (Boolean(raOtherText) && !raOtherIsOnlyMac);
+
+  if (hasGa && hasRa) return 'GA+RA';
+  if (hasGa) return 'GA';
+  if (hasRa) return 'PNB_RA';
+  if (record.anesthesiaType === 'GA+RA') return 'GA+RA';
+  if (record.anesthesiaType === 'GA') return 'GA';
+  if (record.anesthesiaType === 'RA') return 'PNB_RA';
+  return null;
 }
 

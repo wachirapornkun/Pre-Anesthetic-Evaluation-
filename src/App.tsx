@@ -3003,15 +3003,16 @@ export default function App() {
               onPrintRecord={handlePrintRecord}
               onCreateNew={handleCreateNew}
               onCreateNewForDate={handleCreateNewForDate}
-              onUpdateAnesthesiaTime={(rec, startTime, endTime) => {
+              onUpdateAnesthesiaDuration={(rec, durationMinutes) => {
                 const next: PreAnestheticEvaluation = {
                   ...rec,
                   formData: {
                     ...rec.formData,
                     postAnesthesia: {
                       ...rec.formData.postAnesthesia,
-                      anesthesiaStartTime: startTime,
-                      anesthesiaEndTime: endTime,
+                      anesthesiaDurationMinutes: durationMinutes,
+                      anesthesiaStartTime: '',
+                      anesthesiaEndTime: '',
                     },
                   },
                 };

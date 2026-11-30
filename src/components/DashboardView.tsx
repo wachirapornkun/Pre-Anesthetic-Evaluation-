@@ -4,7 +4,6 @@ import {
   AnesthesiaDurationGroupKey,
   AsaClass,
   classifyAnesthesiaDurationGroup,
-  computeAnesthesiaDurationMinutes,
   formatAnesthesiaDuration,
   formatPostponementReasons,
   formatPreOpNotVisitedReasons,
@@ -13,6 +12,7 @@ import {
   getEffectiveEvaluationStatus,
   getEffectiveScheduleType,
   getPostOpVisitCompleteness,
+  getRecordAnesthesiaDurationMinutes,
   inferPatientGender,
   isPostOpVisited,
   isPreOpDraftNotVisited,
@@ -638,10 +638,7 @@ export function DashboardView({
       }
       if (hasMac) planCounts.MAC += 1;
 
-      const durMin = computeAnesthesiaDurationMinutes(
-        r.formData?.postAnesthesia?.anesthesiaStartTime,
-        r.formData?.postAnesthesia?.anesthesiaEndTime,
-      );
+      const durMin = getRecordAnesthesiaDurationMinutes(r.formData?.postAnesthesia);
       if (durMin !== null) {
         overallTimedCases += 1;
         overallTimedMinutes += durMin;
@@ -1936,7 +1933,7 @@ export function DashboardView({
                 ระยะเวลาการระงับความรู้สึกเฉลี่ย (แยกตาม GA · GA + RA · PNB or RA)
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                คำนวณจากเวลาเริ่มต้น–สิ้นสุดการระงับความรู้สึกที่บันทึกไว้ใต้สรุปผลทางคลินิก
+                คำนวณจากช่องรวมเวลาระงับความรู้สึกที่บันทึกไว้ (ใต้สรุปผลทางคลินิกและหน้าทะเบียน)
               </p>
             </div>
           </div>

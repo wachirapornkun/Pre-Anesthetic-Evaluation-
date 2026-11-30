@@ -374,6 +374,7 @@ export interface PostAnesthesiaData {
   visitDate: string;
   anesthesiaStartTime?: string;
   anesthesiaEndTime?: string;
+  anesthesiaDurationMinutes?: string;
 }
 
 export const POST_OP_LEFT_COMPLICATIONS = [
@@ -2585,6 +2586,7 @@ export function createEmptyEvaluation(
         visitDate: '',
         anesthesiaStartTime: '',
         anesthesiaEndTime: '',
+        anesthesiaDurationMinutes: '',
       },
       postOpComplication: createEmptyPostOpComplication(),
       surgeryPostponement: createEmptySurgeryPostponement(),
@@ -3134,6 +3136,7 @@ export function sanitizeEvaluationForFirestore(
         visitDate: unifiedPostOpVisitDate,
         anesthesiaStartTime: clampStr(fd.postAnesthesia.anesthesiaStartTime ?? '', 32),
         anesthesiaEndTime: clampStr(fd.postAnesthesia.anesthesiaEndTime ?? '', 32),
+        anesthesiaDurationMinutes: clampStr(fd.postAnesthesia.anesthesiaDurationMinutes ?? '', 16),
       },
       postOpComplication: sanitizedPostOpComplication,
       surgeryPostponement: (() => {
@@ -5978,6 +5981,29 @@ export function computeAnesthesiaDurationMinutes(
   const diff = endMin >= startMin ? endMin - startMin : 24 * 60 - startMin + endMin;
   if (diff <= 0 || diff > 24 * 60) return null;
   return diff;
+}
+
+export function parseAnesthesiaDurationMinutes(raw?: string | null): number | null {
+  const cleaned = (raw ?? '').trim();
+  if (!cleaned) return null;
+  // Support "H:MM" (e.g. "1:30" -> 90 min)
+  const colonMatch = /^(\d{1,2}):([0-5]\d)$/.exec(cleaned);
+  if (colonMatch) {
+    const total = Number(colonMatch[1]) * 60 + Number(colonMatch[2]);
+    return total > 0 && total <= 24 * 60 ? total : null;
+  }
+  const num = Number(cleaned.replace(/[^\d.]/g, ''));
+  if (!Number.isFinite(num) || num <= 0 || num > 24 * 60) return null;
+  return Math.round(num);
+}
+
+export function getRecordAnesthesiaDurationMinutes(
+  pa?: Partial<PostAnesthesiaData> | null,
+): number | null {
+  if (!pa) return null;
+  const explicit = parseAnesthesiaDurationMinutes(pa.anesthesiaDurationMinutes);
+  if (explicit !== null) return explicit;
+  return computeAnesthesiaDurationMinutes(pa.anesthesiaStartTime, pa.anesthesiaEndTime);
 }
 
 export function formatAnesthesiaDuration(minutes: number | null): string {

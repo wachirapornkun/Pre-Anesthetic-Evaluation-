@@ -43,6 +43,7 @@ import {
   getEffectiveEvaluationStatus,
   getEffectiveScheduleType,
   getPostOpVisitCompleteness,
+  getRecordAnesthesiaDurationMinutes,
   getTodayIsoDate,
   isPostOpVisited,
   isPreOpDraftNotVisited,
@@ -50,6 +51,7 @@ import {
   isSurgeryPostponed,
   matchesEvaluationSearch,
   OR_ROOM_OPTIONS,
+  parseAnesthesiaDurationMinutes,
   PreAnestheticEvaluation,
 } from '../types/evaluation';
 import {
@@ -63,7 +65,6 @@ import {
 } from '../utils/hospitalPrintEngine';
 import { A4PrintSheet } from './A4PrintSheet';
 import { ThaiDateInput } from './ThaiDateInput';
-import { Time24Input } from './Time24Input';
 
 function getUpdatedMillis(ts: unknown): number {
   if (!ts) return 0;
@@ -99,10 +100,9 @@ interface RegistryViewProps {
   onPrintRecord: (record: PreAnestheticEvaluation) => void;
   onCreateNew: () => void;
   onCreateNewForDate?: (dateOfOperation: string, orRoom?: string, surgeon?: string) => void;
-  onUpdateAnesthesiaTime?: (
+  onUpdateAnesthesiaDuration?: (
     record: PreAnestheticEvaluation,
-    startTime: string,
-    endTime: string,
+    durationMinutes: string,
   ) => void;
 }
 
@@ -151,6 +151,80 @@ function compareByPatientNameAndBed(a: PreAnestheticEvaluation, b: PreAnesthetic
   return (a.hn || '').localeCompare(b.hn || '', 'th', { numeric: true });
 }
 
+function AnesthesiaDurationCell({
+  record,
+  disabled,
+  onCommit,
+}: {
+  record: PreAnestheticEvaluation;
+  disabled?: boolean;
+  onCommit?: (record: PreAnestheticEvaluation, durationMinutes: string) => void;
+}) {
+  const pa = record.formData?.postAnesthesia;
+  const legacyMin = computeAnesthesiaDurationMinutes(
+    pa?.anesthesiaStartTime,
+    pa?.anesthesiaEndTime,
+  );
+  const propValue =
+    (pa?.anesthesiaDurationMinutes ?? '').trim() !== ''
+      ? pa?.anesthesiaDurationMinutes ?? ''
+      : legacyMin !== null
+      ? String(legacyMin)
+      : '';
+
+  const [draft, setDraft] = useState(propValue);
+  useEffect(() => {
+    setDraft(propValue);
+  }, [propValue]);
+
+  const parsedMin =
+    parseAnesthesiaDurationMinutes(draft) ?? getRecordAnesthesiaDurationMinutes(pa);
+
+  const commit = () => {
+    if (!onCommit || disabled) return;
+    const trimmed = draft.trim();
+    const currentStored = (pa?.anesthesiaDurationMinutes ?? '').trim();
+    const nextNorm = parseAnesthesiaDurationMinutes(trimmed);
+    const valueToSave = nextNorm !== null ? String(nextNorm) : trimmed;
+    if (valueToSave === currentStored && legacyMin === null) return;
+    if (trimmed === propValue.trim() && currentStored === propValue.trim()) return;
+    onCommit(record, valueToSave);
+  };
+
+  return (
+    <div className="inline-flex items-center gap-1">
+      <input
+        type="text"
+        inputMode="numeric"
+        maxLength={16}
+        aria-label={`รวมเวลาระงับความรู้สึก ${record.patientName || record.hn}`}
+        placeholder="นาที"
+        value={draft}
+        disabled={disabled}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            commit();
+            (e.currentTarget as HTMLInputElement).blur();
+          }
+        }}
+        className="w-[62px] bg-white border border-slate-200 rounded px-1.5 py-0.5 text-[11px] font-mono tabular-nums text-center text-slate-800 focus:outline-none focus:border-pblue-400"
+      />
+      <span className="text-[11px] text-slate-500">นาที</span>
+      {parsedMin !== null && parsedMin >= 60 && (
+        <span
+          title={`รวม ${parsedMin} นาที`}
+          className="ml-0.5 inline-flex items-center px-1.5 py-0.5 rounded bg-pblue-50 border border-pblue-200 text-[10px] font-mono tabular-nums font-semibold text-pblue-800"
+        >
+          {formatAnesthesiaDuration(parsedMin)}
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function RegistryView({
   records,
   activeId,
@@ -176,7 +250,7 @@ export function RegistryView({
   onPrintRecord,
   onCreateNew,
   onCreateNewForDate,
-  onUpdateAnesthesiaTime,
+  onUpdateAnesthesiaDuration,
 }: RegistryViewProps) {
   const today = getTodayIsoDate();
   const tomorrow = addDaysToIsoDate(today, 1);
@@ -1297,7 +1371,7 @@ export function RegistryView({
                   <th className="py-2.5 px-3 font-semibold whitespace-nowrap">การผ่าตัด / ห้อง OR</th>
                   <th className="py-2.5 px-3 font-semibold whitespace-nowrap">ASA / Plan</th>
                   <th className="py-2.5 px-2.5 font-semibold whitespace-nowrap">
-                    เวลาระงับความรู้สึก (เริ่ม–สิ้นสุด)
+                    รวมเวลาระงับความรู้สึก
                   </th>
                   <th className="py-2.5 px-2.5 font-semibold whitespace-nowrap text-center">
                     Pre-op
@@ -1464,48 +1538,13 @@ export function RegistryView({
                           )}
                         </td>
 
-                        {/* 6. Anesthesia Time Start - End (single line) */}
+                        {/* 6. Total Anesthesia Duration (single line) */}
                         <td className="py-1.5 px-2.5 whitespace-nowrap align-middle">
-                          {(() => {
-                            const startTime =
-                              r.formData?.postAnesthesia?.anesthesiaStartTime ?? '';
-                            const endTime =
-                              r.formData?.postAnesthesia?.anesthesiaEndTime ?? '';
-                            const durMin = computeAnesthesiaDurationMinutes(startTime, endTime);
-                            return (
-                              <div className="inline-flex items-center gap-1">
-                                <Time24Input
-                                  ariaLabel={`เวลาเริ่มระงับความรู้สึก ${r.patientName || r.hn}`}
-                                  placeholder="เริ่ม"
-                                  value={startTime}
-                                  disabled={!onUpdateAnesthesiaTime}
-                                  onChange={(nextStart) =>
-                                    onUpdateAnesthesiaTime?.(r, nextStart, endTime)
-                                  }
-                                  className="w-[80px] bg-white border border-slate-200 rounded px-1.5 py-0.5 text-[11px] font-mono tabular-nums text-slate-800 focus:outline-none focus:border-pblue-400"
-                                />
-                                <span className="text-slate-400 text-[11px]">–</span>
-                                <Time24Input
-                                  ariaLabel={`เวลาสิ้นสุดระงับความรู้สึก ${r.patientName || r.hn}`}
-                                  placeholder="สิ้นสุด"
-                                  value={endTime}
-                                  disabled={!onUpdateAnesthesiaTime}
-                                  onChange={(nextEnd) =>
-                                    onUpdateAnesthesiaTime?.(r, startTime, nextEnd)
-                                  }
-                                  className="w-[80px] bg-white border border-slate-200 rounded px-1.5 py-0.5 text-[11px] font-mono tabular-nums text-slate-800 focus:outline-none focus:border-pblue-400"
-                                />
-                                {durMin !== null && (
-                                  <span
-                                    title={`รวม ${durMin} นาที`}
-                                    className="ml-0.5 inline-flex items-center px-1.5 py-0.5 rounded bg-pblue-50 border border-pblue-200 text-[10px] font-mono tabular-nums font-semibold text-pblue-800"
-                                  >
-                                    {formatAnesthesiaDuration(durMin)}
-                                  </span>
-                                )}
-                              </div>
-                            );
-                          })()}
+                          <AnesthesiaDurationCell
+                            record={r}
+                            disabled={!onUpdateAnesthesiaDuration}
+                            onCommit={onUpdateAnesthesiaDuration}
+                          />
                         </td>
 
                         {/* 7. Pre-op Checklist (single line) */}

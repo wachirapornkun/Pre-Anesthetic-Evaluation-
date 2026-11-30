@@ -11,9 +11,10 @@ import {
   formatSmokingDetail,
   getMedicationLines,
   getPostOpVisitCompleteness,
+  getRecordAnesthesiaDurationMinutes,
+  parseAnesthesiaDurationMinutes,
   PreAnestheticEvaluation,
 } from '../types/evaluation';
-import { Time24Input } from './Time24Input';
 
 interface ClinicalSummaryBarProps {
   evaluation: PreAnestheticEvaluation;
@@ -23,9 +24,18 @@ interface ClinicalSummaryBarProps {
 export function ClinicalSummaryBar({ evaluation, onChange }: ClinicalSummaryBarProps) {
   const summary = computeClinicalSummary(evaluation);
   const pa = evaluation.formData.postAnesthesia;
-  const startTime = pa.anesthesiaStartTime ?? '';
-  const endTime = pa.anesthesiaEndTime ?? '';
-  const anesthesiaDurationMin = computeAnesthesiaDurationMinutes(startTime, endTime);
+  const legacyMinutes = computeAnesthesiaDurationMinutes(
+    pa.anesthesiaStartTime,
+    pa.anesthesiaEndTime,
+  );
+  const rawDurationValue =
+    (pa.anesthesiaDurationMinutes ?? '').trim() !== ''
+      ? pa.anesthesiaDurationMinutes ?? ''
+      : legacyMinutes !== null
+      ? String(legacyMinutes)
+      : '';
+  const anesthesiaDurationMin =
+    parseAnesthesiaDurationMinutes(rawDurationValue) ?? getRecordAnesthesiaDurationMinutes(pa);
   const anesthesiaGroup = classifyAnesthesiaDurationGroup(evaluation);
   const anesthesiaGroupLabel =
     anesthesiaGroup === 'GA'
@@ -38,9 +48,7 @@ export function ClinicalSummaryBar({ evaluation, onChange }: ClinicalSummaryBarP
       ? 'MAC'
       : '';
 
-  const updateAnesthesiaTime = (
-    patch: Partial<Pick<typeof pa, 'anesthesiaStartTime' | 'anesthesiaEndTime'>>,
-  ) => {
+  const updateAnesthesiaDuration = (nextValue: string) => {
     if (!onChange) return;
     onChange({
       ...evaluation,
@@ -48,7 +56,9 @@ export function ClinicalSummaryBar({ evaluation, onChange }: ClinicalSummaryBarP
         ...evaluation.formData,
         postAnesthesia: {
           ...pa,
-          ...patch,
+          anesthesiaDurationMinutes: nextValue,
+          anesthesiaStartTime: '',
+          anesthesiaEndTime: '',
         },
       },
     });
@@ -289,15 +299,15 @@ export function ClinicalSummaryBar({ evaluation, onChange }: ClinicalSummaryBarP
       )}
     </section>
 
-    {/* ระยะเวลาการระงับความรู้สึก (เริ่มต้น – สิ้นสุด) ใต้สรุปผลทางคลินิก */}
+    {/* รวมเวลาระงับความรู้สึก ใต้สรุปผลทางคลินิก */}
     <section
-      aria-label="ระยะเวลาการระงับความรู้สึก"
+      aria-label="รวมเวลาระงับความรู้สึก"
       className="bg-white border border-pborder rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3"
     >
       <div className="flex flex-wrap items-center gap-2">
         <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#243040]">
           <Clock className="w-3.5 h-3.5 text-pblue-600 shrink-0" />
-          ระยะเวลาการระงับความรู้สึก (Anesthesia Time)
+          รวมเวลาระงับความรู้สึก (Anesthesia Time)
         </span>
         {anesthesiaGroupLabel && (
           <span className="inline-flex items-center px-2 py-0.5 rounded bg-pblue-50 border border-pblue-200 text-[11px] font-semibold text-pblue-800">
@@ -308,47 +318,37 @@ export function ClinicalSummaryBar({ evaluation, onChange }: ClinicalSummaryBarP
 
       <div className="flex flex-wrap items-center gap-2.5">
         <label className="inline-flex items-center gap-1.5 text-xs text-slate-700">
-          <span className="font-semibold text-slate-600">เริ่มต้น</span>
-          <Time24Input
-            ariaLabel="เวลาเริ่มต้นการระงับความรู้สึก"
-            value={startTime}
+          <span className="font-semibold text-slate-600">รวมเวลา</span>
+          <input
+            type="text"
+            inputMode="numeric"
+            maxLength={16}
+            aria-label="รวมเวลาระงับความรู้สึก (นาที)"
+            placeholder="เช่น 90 หรือ 1:30"
+            value={rawDurationValue}
             disabled={!onChange}
-            onChange={(next) => updateAnesthesiaTime({ anesthesiaStartTime: next })}
-            className="w-24 bg-white border border-pborder rounded-md px-2 py-1 text-xs font-mono tabular-nums text-[#243040] focus:outline-none focus:border-pblue-400"
+            onChange={(e) => updateAnesthesiaDuration(e.target.value)}
+            className="w-28 bg-white border border-pborder rounded-md px-2.5 py-1 text-xs font-mono tabular-nums text-[#243040] focus:outline-none focus:border-pblue-400"
           />
-        </label>
-
-        <span className="text-slate-400 font-semibold text-xs">–</span>
-
-        <label className="inline-flex items-center gap-1.5 text-xs text-slate-700">
-          <span className="font-semibold text-slate-600">สิ้นสุด</span>
-          <Time24Input
-            ariaLabel="เวลาสิ้นสุดการระงับความรู้สึก"
-            value={endTime}
-            disabled={!onChange}
-            onChange={(next) => updateAnesthesiaTime({ anesthesiaEndTime: next })}
-            className="w-24 bg-white border border-pborder rounded-md px-2 py-1 text-xs font-mono tabular-nums text-[#243040] focus:outline-none focus:border-pblue-400"
-          />
+          <span className="text-xs font-medium text-slate-600">นาที</span>
         </label>
 
         {anesthesiaDurationMin !== null ? (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-pblue-50 border border-pblue-200 text-xs font-mono tabular-nums font-bold text-pblue-800">
-            รวม {formatAnesthesiaDuration(anesthesiaDurationMin)} ({anesthesiaDurationMin} นาที)
+            = {formatAnesthesiaDuration(anesthesiaDurationMin)} ({anesthesiaDurationMin} นาที)
           </span>
         ) : (
           <span className="text-[11px] text-slate-400">
-            กรอกเวลาเริ่มต้น–สิ้นสุด (24 ชม.) เพื่อคำนวณเวลาเฉลี่ย
+            ระบุจำนวนนาที (หรือ ชม.:นาที เช่น 1:30) เพื่อใช้คำนวณเวลาเฉลี่ยบนแดชบอร์ด
           </span>
         )}
 
-        {(startTime.trim() || endTime.trim()) && onChange && (
+        {rawDurationValue.trim() !== '' && onChange && (
           <button
             type="button"
-            onClick={() =>
-              updateAnesthesiaTime({ anesthesiaStartTime: '', anesthesiaEndTime: '' })
-            }
+            onClick={() => updateAnesthesiaDuration('')}
             className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-500 hover:text-prose-700 hover:bg-prose-50 rounded-md transition-colors"
-            title="ล้างเวลาเริ่มต้น–สิ้นสุด"
+            title="ล้างเวลาระงับความรู้สึก"
           >
             <RotateCcw className="w-3 h-3" />
             ล้างเวลา

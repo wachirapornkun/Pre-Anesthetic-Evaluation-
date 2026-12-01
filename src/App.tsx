@@ -38,6 +38,7 @@ import {
   RefreshCw,
   Save,
   Search,
+  ShieldAlert,
   UploadCloud,
   X,
 } from 'lucide-react';
@@ -46,6 +47,7 @@ import { AuthModal } from './components/AuthModal';
 import { ClinicalSummaryBar } from './components/ClinicalSummaryBar';
 import { DashboardView } from './components/DashboardView';
 import { EditableA4PreOpSheet } from './components/EditableA4PreOpSheet';
+import { EmergencyShortPreOpForm } from './components/EmergencyShortPreOpForm';
 import { PostOpA4PrintSheet } from './components/PostOpA4PrintSheet';
 import { PostOpEvaluationForm } from './components/PostOpEvaluationForm';
 import { PreAnestheticForm } from './components/PreAnestheticForm';
@@ -89,6 +91,7 @@ import {
   formatThaiDateBE,
   formatThaiScheduleDate,
   generateEvaluationId,
+  getEffectiveScheduleType,
   getTodayIsoDate,
   hydrateEvaluationRecord,
   inferPatientGender,
@@ -246,6 +249,34 @@ function hasPartialPreOpData(rec: PreAnestheticEvaluation): boolean {
   );
 }
 
+function getDefaultPreOpViewMode(
+  rec: PreAnestheticEvaluation,
+): 'paper' | 'form' | 'emergency_short' {
+  if (getEffectiveScheduleType(rec) === 'emergency') {
+    const fd = rec.formData;
+    const pe = fd.physicalExam;
+    const inv = fd.investigation;
+    const lab = fd.laboratory;
+    const hasDetailedClinicalExam = Boolean(
+      pe.bw?.trim() ||
+        pe.ht?.trim() ||
+        pe.bp?.trim() ||
+        pe.mallampatiClass ||
+        inv.cxrStatus ||
+        inv.ekgStatus ||
+        lab.hb?.trim() ||
+        lab.hct?.trim() ||
+        lab.wbc?.trim() ||
+        lab.plt?.trim() ||
+        lab.cr?.trim(),
+    );
+    if (!hasDetailedClinicalExam) {
+      return 'emergency_short';
+    }
+  }
+  return hasPartialPreOpData(rec) ? 'paper' : 'form';
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('form');
   const [printSheetMode, setPrintSheetMode] = useState<PrintSheetMode>('both');
@@ -282,8 +313,8 @@ export default function App() {
   const [currentForm, setCurrentForm] = useState<PreAnestheticEvaluation>(() =>
     loadActiveDraftOrEmpty(),
   );
-  const [preOpViewMode, setPreOpViewMode] = useState<'paper' | 'form'>(() =>
-    hasPartialPreOpData(loadActiveDraftOrEmpty()) ? 'paper' : 'form',
+  const [preOpViewMode, setPreOpViewMode] = useState<'paper' | 'form' | 'emergency_short'>(() =>
+    getDefaultPreOpViewMode(loadActiveDraftOrEmpty()),
   );
   const [isSaving, setIsSaving] = useState(false);
   const [isSyncingLocal, setIsSyncingLocal] = useState(false);
@@ -2008,6 +2039,21 @@ export default function App() {
     setIsNewFormModalOpen(true);
   };
 
+  const handleCreateNewEmergency = () => {
+    flushPendingCloudSave();
+    setNewFormDraft({
+      hn: '',
+      patientName: '',
+      dateOfOperation: getTodayIsoDate(),
+      surgeon: '',
+      scheduleType: 'emergency',
+      orRoom: '',
+      caseOrder: '',
+      operationTime: '',
+    });
+    setIsNewFormModalOpen(true);
+  };
+
   const handleConfirmCreateNew = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const chosenDate = newFormDraft.dateOfOperation.trim();
@@ -2042,7 +2088,7 @@ export default function App() {
 
     setCurrentForm(result.record);
     setIsNewFormModalOpen(false);
-    setPreOpViewMode('form');
+    setPreOpViewMode(newFormDraft.scheduleType === 'emergency' ? 'emergency_short' : 'form');
     setActiveTab('form');
     if (!result.savedToLocalFallback) {
       const dateMeta = formatThaiScheduleDate(chosenDate);
@@ -2190,7 +2236,9 @@ export default function App() {
     if (!currentForm.patientName.trim()) {
       showNotice('error', 'กรุณาระบุชื่อผู้ป่วย (Name) ก่อนบันทึกข้อมูล');
       setActiveTab('form');
-      setPreOpViewMode('form');
+      setPreOpViewMode(
+        preOpViewMode === 'emergency_short' ? 'emergency_short' : 'form',
+      );
       return;
     }
     const shouldShowPaperAfterSave =
@@ -2279,7 +2327,7 @@ export default function App() {
     firstDirtyAtRef.current = 0;
     setRemoteUpdateCandidate(null);
     setCurrentForm(latestFromCloud);
-    setPreOpViewMode(hasPartialPreOpData(latestFromCloud) ? 'paper' : 'form');
+    setPreOpViewMode(getDefaultPreOpViewMode(latestFromCloud));
     setActiveTab('form');
   };
 
@@ -2680,6 +2728,15 @@ export default function App() {
 
             <button
               type="button"
+              onClick={handleCreateNewEmergency}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-rose-800 bg-rose-50 border border-rose-200 rounded-lg hover:bg-rose-100 transition-colors whitespace-nowrap shrink-0"
+            >
+              <ShieldAlert className="w-3.5 h-3.5 text-rose-600" />
+              สร้าง Emergency แบบสั้น
+            </button>
+
+            <button
+              type="button"
               onClick={() =>
                 triggerHospitalPrint(
                   activeTab === 'form'
@@ -2845,7 +2902,7 @@ export default function App() {
           <div className="bph-screen-only space-y-4">
             <ClinicalSummaryBar evaluation={currentForm} onChange={handleFormChange} />
 
-              {/* Unified Patient Form Switcher: Editable A4 Paper / Detailed Form / Post-op */}
+              {/* Unified Patient Form Switcher: Editable A4 Paper / Emergency Short / Detailed Form / Post-op */}
               <div className="no-print flex flex-wrap items-center justify-between gap-2">
                 <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-white/90 border border-pborder rounded-lg shadow-2xs">
                   <button
@@ -2854,7 +2911,7 @@ export default function App() {
                       setActiveTab('form');
                       setPreOpViewMode('paper');
                     }}
-                    className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
                       activeTab === 'form' && preOpViewMode === 'paper'
                         ? 'bg-pblue-600 text-white shadow-2xs'
                         : 'text-slate-600 hover:text-pblue-800'
@@ -2866,9 +2923,33 @@ export default function App() {
                     type="button"
                     onClick={() => {
                       setActiveTab('form');
+                      setPreOpViewMode('emergency_short');
+                      if (
+                        currentForm.scheduleType !== 'emergency' &&
+                        !currentForm.asaEmergency
+                      ) {
+                        handleFormChange({
+                          ...currentForm,
+                          scheduleType: 'emergency',
+                          asaEmergency: true,
+                        });
+                      }
+                    }}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                      activeTab === 'form' && preOpViewMode === 'emergency_short'
+                        ? 'bg-rose-700 text-white shadow-2xs'
+                        : 'text-rose-700 hover:bg-rose-50'
+                    }`}
+                  >
+                    ใบ Pre-op Emergency แบบสั้น
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('form');
                       setPreOpViewMode('form');
                     }}
-                    className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
                       activeTab === 'form' && preOpViewMode === 'form'
                         ? 'bg-pblue-100 text-pblue-800 shadow-2xs'
                         : 'text-slate-600 hover:text-pblue-800'
@@ -2879,7 +2960,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setActiveTab('post_op')}
-                    className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
                       activeTab === 'post_op'
                         ? 'bg-pgreen-100 text-pgreen-800 shadow-2xs'
                         : 'text-slate-600 hover:text-pgreen-800'
@@ -2889,7 +2970,9 @@ export default function App() {
                   </button>
                 </div>
                 <span className="text-xs text-slate-500">
-                  เมื่อกรอกข้อมูลบางส่วนแล้วจะแสดงหน้าเอกสารจริงแบบเตรียมพิมพ์ พร้อมแก้ไขได้ทันที
+                  {preOpViewMode === 'emergency_short'
+                    ? 'โหมด Emergency แบบสั้น — เก็บข้อมูลสำคัญครบเข้าแดชบอร์ดและทะเบียนเช่นเดียวกับ Elective'
+                    : 'เมื่อกรอกข้อมูลบางส่วนแล้วจะแสดงหน้าเอกสารจริงแบบเตรียมพิมพ์ พร้อมแก้ไขได้ทันที'}
                 </span>
               </div>
 
@@ -2905,6 +2988,20 @@ export default function App() {
                   onGoToPostOp={() => setActiveTab('post_op')}
                   onPrintPreOp={() => triggerHospitalPrint('pre_op')}
                   onSave={handleSave}
+                  isSaving={isSaving}
+                  isSaved={savedIdSet.has(currentForm.id)}
+                />
+              ) : activeTab === 'form' && preOpViewMode === 'emergency_short' ? (
+                <EmergencyShortPreOpForm
+                  value={currentForm}
+                  onChange={handleFormChange}
+                  wardOptions={wardOptions}
+                  surgeonOptions={surgeonOptions}
+                  onSave={handleSave}
+                  onSwitchToPaper={() => setPreOpViewMode('paper')}
+                  onSwitchToDetailedForm={() => setPreOpViewMode('form')}
+                  onGoToPostOp={() => setActiveTab('post_op')}
+                  onPrintPreOp={() => triggerHospitalPrint('pre_op')}
                   isSaving={isSaving}
                   isSaved={savedIdSet.has(currentForm.id)}
                 />
@@ -2942,7 +3039,7 @@ export default function App() {
                   visitorOptions={visitorOptions}
                   onUpdateVisitorOptions={handleUpdateVisitorOptions}
                   onGoToPreOp={() => {
-                    setPreOpViewMode(hasPartialPreOpData(currentForm) ? 'paper' : 'form');
+                    setPreOpViewMode(getDefaultPreOpViewMode(currentForm));
                     setActiveTab('form');
                   }}
                   onSave={handleSave}
@@ -3562,10 +3659,18 @@ export default function App() {
               <button
                 type="submit"
                 disabled={isSaving}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-pblue-600 rounded-lg hover:bg-pblue-700 disabled:opacity-60"
+                className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white rounded-lg disabled:opacity-60 whitespace-nowrap shrink-0 ${
+                  newFormDraft.scheduleType === 'emergency'
+                    ? 'bg-rose-700 hover:bg-rose-800'
+                    : 'bg-pblue-600 hover:bg-pblue-700'
+                }`}
               >
                 <FilePlus2 className="w-3.5 h-3.5" />
-                {isSaving ? 'กำลังบันทึกเข้าทะเบียน...' : 'สร้างฟอร์มและเก็บในทะเบียน'}
+                {isSaving
+                  ? 'กำลังบันทึกเข้าทะเบียน...'
+                  : newFormDraft.scheduleType === 'emergency'
+                    ? 'สร้างใบ Pre-op Emergency แบบสั้น'
+                    : 'สร้างฟอร์มและเก็บในทะเบียน'}
               </button>
             </div>
             </div>

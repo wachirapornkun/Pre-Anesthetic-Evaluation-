@@ -10,8 +10,6 @@ import {
   Database,
   Download,
   Edit3,
-  Eye,
-  FileCode2,
   FilePlus2,
   LogIn,
   Plus,
@@ -57,13 +55,11 @@ import {
 import {
   exportAllEvaluationsJson,
   exportEvaluationsCsv,
-  exportSingleHtmlReport,
 } from '../utils/exportReports';
 import {
   downloadPrintableHtmlFile,
   tryPrintViaHiddenIframe,
 } from '../utils/hospitalPrintEngine';
-import { A4PrintSheet } from './A4PrintSheet';
 import { ThaiDateInput } from './ThaiDateInput';
 
 function getUpdatedMillis(ts: unknown): number {
@@ -97,7 +93,7 @@ interface RegistryViewProps {
   onOpenPostOp?: (record: PreAnestheticEvaluation) => void;
   onDuplicate: (record: PreAnestheticEvaluation) => void;
   onDelete: (recordId: string) => Promise<void>;
-  onPrintRecord: (record: PreAnestheticEvaluation) => void;
+  onPrintRecord?: (record: PreAnestheticEvaluation) => void;
   onCreateNew: () => void;
   onCreateNewForDate?: (dateOfOperation: string, orRoom?: string, surgeon?: string) => void;
   onUpdateAnesthesiaDuration?: (
@@ -247,7 +243,6 @@ export function RegistryView({
   onOpenPostOp,
   onDuplicate,
   onDelete,
-  onPrintRecord,
   onCreateNew,
   onCreateNewForDate,
   onUpdateAnesthesiaDuration,
@@ -277,11 +272,6 @@ export function RegistryView({
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [sortMode, setSortMode] = useState<SortGroupMode>('op_ward_desc');
-  const [previewRecord, setPreviewRecord] = useState<PreAnestheticEvaluation | null>(null);
-  const livePreviewRecord = useMemo(() => {
-    if (!previewRecord) return null;
-    return records.find((r) => r.id === previewRecord.id) ?? previewRecord;
-  }, [previewRecord, records]);
   const [confirmDeleteRecord, setConfirmDeleteRecord] = useState<PreAnestheticEvaluation | null>(
     null,
   );
@@ -517,6 +507,7 @@ export function RegistryView({
     let preNotVisited = 0;
     let postDone = 0;
     let bothDone = 0;
+    let completenessSum = 0;
     for (const r of filtered) {
       const pre = isPreOpVisited(r);
       const post = isPostOpVisited(r);
@@ -524,6 +515,7 @@ export function RegistryView({
       else if (isPreOpDraftNotVisited(r)) preNotVisited += 1;
       if (post) postDone += 1;
       if (pre && post) bothDone += 1;
+      completenessSum += computeClinicalSummary(r).completenessPercent;
     }
     return {
       total: filtered.length,
@@ -533,6 +525,7 @@ export function RegistryView({
       postDone,
       postPending: filtered.length - postDone,
       bothDone,
+      avgCompleteness: filtered.length > 0 ? Math.round(completenessSum / filtered.length) : 0,
     };
   }, [filtered]);
 
@@ -1013,7 +1006,7 @@ export function RegistryView({
           </div>
           {filtered.length > 0 && (
             <div className="text-[11px] font-mono tabular-nums text-slate-600 whitespace-nowrap">
-              ในรายการนี้: Pre-op <strong className="text-emerald-700">{filteredChecklistSummary.preDone}</strong>/{filteredChecklistSummary.total} · Post-op <strong className="text-emerald-700">{filteredChecklistSummary.postDone}</strong>/{filteredChecklistSummary.total}
+              ในรายการนี้: Pre-op <strong className="text-emerald-700">{filteredChecklistSummary.preDone}</strong>/{filteredChecklistSummary.total} · Post-op <strong className="text-emerald-700">{filteredChecklistSummary.postDone}</strong>/{filteredChecklistSummary.total} · ความสมบูรณ์เฉลี่ย <strong className="text-pblue-800">{filteredChecklistSummary.avgCompleteness}%</strong>
             </div>
           )}
         </div>
@@ -1374,6 +1367,9 @@ export function RegistryView({
                     รวมเวลาระงับความรู้สึก
                   </th>
                   <th className="py-2.5 px-2.5 font-semibold whitespace-nowrap text-center">
+                    ความสมบูรณ์ฟอร์ม
+                  </th>
+                  <th className="py-2.5 px-2.5 font-semibold whitespace-nowrap text-center">
                     Pre-op
                   </th>
                   <th className="py-2.5 px-2.5 font-semibold whitespace-nowrap text-center">
@@ -1547,6 +1543,38 @@ export function RegistryView({
                           />
                         </td>
 
+                        {/* 7. Form Completeness % (single line) */}
+                        <td className="py-2 px-2.5 text-center whitespace-nowrap align-middle">
+                          <div
+                            className="inline-flex items-center gap-1.5"
+                            title={`ความสมบูรณ์ของแบบฟอร์ม ${summary.completenessPercent}% (คลิกที่แถวหรือปุ่มแก้ไขเพื่อกรอกข้อมูลเพิ่ม)`}
+                          >
+                            <div className="w-12 h-1.5 bg-slate-100 border border-slate-200/80 rounded-full overflow-hidden">
+                              <div
+                                className={`h-full rounded-full ${
+                                  summary.completenessPercent >= 90
+                                    ? 'bg-emerald-500'
+                                    : summary.completenessPercent >= 60
+                                      ? 'bg-pblue-500'
+                                      : 'bg-amber-400'
+                                }`}
+                                style={{ width: `${summary.completenessPercent}%` }}
+                              />
+                            </div>
+                            <span
+                              className={`font-mono tabular-nums text-[11px] font-semibold w-8 text-right ${
+                                summary.completenessPercent >= 90
+                                  ? 'text-emerald-700'
+                                  : summary.completenessPercent >= 60
+                                    ? 'text-pblue-800'
+                                    : 'text-amber-800'
+                              }`}
+                            >
+                              {summary.completenessPercent}%
+                            </span>
+                          </div>
+                        </td>
+
                         {/* 7. Pre-op Checklist (single line) */}
                         <td className="py-2 px-2.5 text-center whitespace-nowrap align-middle">
                           {preOpDone ? (
@@ -1629,17 +1657,9 @@ export function RegistryView({
                           )}
                         </td>
 
-                        {/* 8. Compact single-line Actions */}
+                        {/* 10. Compact single-line Actions */}
                         <td className="py-2 px-3 text-right whitespace-nowrap align-middle">
                           <div className="inline-flex items-center gap-0.5">
-                            <button
-                              type="button"
-                              onClick={() => setPreviewRecord(r)}
-                              title="ดูใบ Pre-op"
-                              className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors"
-                            >
-                              <Eye className="w-3.5 h-3.5" />
-                            </button>
                             <button
                               type="button"
                               onClick={() => onEdit(r)}
@@ -1658,22 +1678,6 @@ export function RegistryView({
                                 <ClipboardCheck className="w-3.5 h-3.5" />
                               </button>
                             )}
-                            <button
-                              type="button"
-                              onClick={() => onPrintRecord(r)}
-                              title="พิมพ์ 1 หน้า A4 / PDF"
-                              className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors"
-                            >
-                              <Printer className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => exportSingleHtmlReport(r)}
-                              title="ดาวน์โหลดไฟล์รายงาน HTML (1 หน้า)"
-                              className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors"
-                            >
-                              <FileCode2 className="w-3.5 h-3.5" />
-                            </button>
                             <button
                               type="button"
                               onClick={() => onDuplicate(r)}
@@ -1700,7 +1704,7 @@ export function RegistryView({
                     return groupedByWard.map((wGrp) => (
                       <React.Fragment key={wGrp.wardKey}>
                         <tr className="bg-emerald-50/70 border-t border-emerald-200">
-                          <td colSpan={9} className="py-1.5 px-3.5">
+                          <td colSpan={10} className="py-1.5 px-3.5">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex items-center gap-2 text-xs">
                                 <Building2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
@@ -1755,7 +1759,7 @@ export function RegistryView({
                     return (
                       <React.Fragment key={group.date}>
                         <tr className="bg-slate-100/90 border-t-2 border-slate-200">
-                          <td colSpan={9} className="py-2 px-3.5">
+                          <td colSpan={10} className="py-2 px-3.5">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex flex-wrap items-center gap-2 text-xs">
                                 <Calendar className="w-3.5 h-3.5 text-blue-800 shrink-0" />
@@ -1837,7 +1841,7 @@ export function RegistryView({
                               return (
                                 <React.Fragment key={`${group.date}__ward__${wGrp.ward}`}>
                                   <tr className="bg-emerald-50/45 border-t border-emerald-100">
-                                    <td colSpan={9} className="py-1 px-3.5">
+                                    <td colSpan={10} className="py-1 px-3.5">
                                       <div className="flex items-center justify-between gap-2 text-[11px]">
                                         <div className="flex items-center gap-1.5">
                                           <Building2 className="w-3 h-3 text-emerald-700 shrink-0" />
@@ -1883,7 +1887,7 @@ export function RegistryView({
                               return (
                                 <React.Fragment key={`${group.date}__${sGrp.surgeon}`}>
                                   <tr className="bg-slate-50/70 border-t border-slate-200/80">
-                                    <td colSpan={9} className="py-1.5 px-4">
+                                    <td colSpan={10} className="py-1.5 px-4">
                                       <div className="flex flex-wrap items-center justify-between gap-2">
                                         <div className="flex flex-wrap items-center gap-1.5 text-xs">
                                           <UserRound className="w-3.5 h-3.5 text-blue-800 shrink-0" />
@@ -1931,70 +1935,6 @@ export function RegistryView({
           </div>
         )}
       </div>
-
-      {/* Inline Pre-op Sheet Preview Modal (View without leaving ทะเบียนผ่าตัด) */}
-      {livePreviewRecord && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="ดูใบ Pre-op"
-          className="no-print fixed inset-0 z-50 bg-slate-900/50 flex flex-col items-center justify-start p-4 overflow-y-auto"
-        >
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-[900px] shadow-xl overflow-hidden my-4">
-            <div className="sticky top-0 z-10 bg-white border-b border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
-              <div className="min-w-0">
-                <h3 className="text-sm font-bold text-slate-900 truncate">
-                  ใบประเมิน Pre-op: {livePreviewRecord.patientName} (HN: {livePreviewRecord.hn || '—'})
-                </h3>
-                <p className="text-xs text-slate-500">
-                  วันผ่าตัด:{' '}
-                  {livePreviewRecord.dateOfOperation
-                    ? formatShortThaiDate(livePreviewRecord.dateOfOperation)
-                    : 'ยังไม่ระบุ'}{' '}
-                  · {livePreviewRecord.operation || livePreviewRecord.diagnosis || '—'}
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const target = livePreviewRecord;
-                    setPreviewRecord(null);
-                    onEdit(target);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-800 rounded-lg hover:bg-blue-900"
-                >
-                  <Edit3 className="w-3.5 h-3.5" />
-                  เปิดแก้ไขในฟอร์ม
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const target = livePreviewRecord;
-                    setPreviewRecord(null);
-                    onPrintRecord(target);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  พิมพ์ A4
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPreviewRecord(null)}
-                  aria-label="ปิดหน้าต่าง"
-                  className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-            <div className="p-4 bg-slate-100 overflow-x-auto">
-              <A4PrintSheet evaluation={livePreviewRecord} previewMode />
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Delete Confirmation Modal */}
       {confirmDeleteRecord && (

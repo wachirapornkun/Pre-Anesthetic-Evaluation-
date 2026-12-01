@@ -16,7 +16,6 @@ import {
   inferPatientGender,
   isPostOpVisited,
   isPreOpDraftNotVisited,
-  isPreOpVisited,
   isSurgeryPostponed,
   parseAgeInYears,
   POST_OP_ALL_COMPLICATIONS,
@@ -44,10 +43,9 @@ import {
   AsaSplitRow,
   DonutChart,
   DonutSegment,
-  ElectiveMonthlyVisitChart,
-  MonthlyElectiveVisitPoint,
   OrganSystemChart,
 } from './DashboardCharts';
+import { VisitCoverageSection } from './VisitCoverageSection';
 import {
   buildOrganSystemSummary,
   ORGAN_SYSTEMS,
@@ -79,84 +77,6 @@ function getShortComplicationLabel(key: PostOpComplicationKey, fallbackLabel: st
 }
 
 const UNSPECIFIED_KEY = '__UNSPECIFIED__';
-
-const THAI_MONTHS_SHORT = [
-  'ม.ค.',
-  'ก.พ.',
-  'มี.ค.',
-  'เม.ย.',
-  'พ.ค.',
-  'มิ.ย.',
-  'ก.ค.',
-  'ส.ค.',
-  'ก.ย.',
-  'ต.ค.',
-  'พ.ย.',
-  'ธ.ค.',
-];
-
-const THAI_MONTHS_FULL = [
-  'มกราคม',
-  'กุมภาพันธ์',
-  'มีนาคม',
-  'เมษายน',
-  'พฤษภาคม',
-  'มิถุนายน',
-  'กรกฎาคม',
-  'สิงหาคม',
-  'กันยายน',
-  'ตุลาคม',
-  'พฤศจิกายน',
-  'ธันวาคม',
-];
-
-function extractMonthKey(record: PreAnestheticEvaluation): string {
-  const candidates: unknown[] = [
-    record.dateOfOperation,
-    record.dateOfVisit,
-    record.formData?.postAnesthesia?.visitDate,
-    record.createdAt,
-    record.updatedAt,
-  ];
-  for (const raw of candidates) {
-    if (typeof raw === 'string') {
-      const match = raw.trim().match(/^(\d{4})-(\d{2})/);
-      if (match) return `${match[1]}-${match[2]}`;
-    } else if (
-      raw &&
-      typeof raw === 'object' &&
-      'toDate' in raw &&
-      typeof (raw as { toDate?: unknown }).toDate === 'function'
-    ) {
-      const dt = (raw as { toDate: () => Date }).toDate();
-      if (dt instanceof Date && !Number.isNaN(dt.getTime())) {
-        const y = dt.getFullYear();
-        const m = String(dt.getMonth() + 1).padStart(2, '0');
-        return `${y}-${m}`;
-      }
-    }
-  }
-  return 'UNDATED';
-}
-
-function formatThaiMonthMeta(monthKey: string): { short: string; full: string; year: string } {
-  if (monthKey === 'UNDATED') {
-    return { short: 'ไม่ระบุ', full: 'ไม่ระบุเดือนผ่าตัด', year: 'UNDATED' };
-  }
-  const [yStr, mStr] = monthKey.split('-');
-  const year = parseInt(yStr, 10);
-  const monthIdx = parseInt(mStr, 10) - 1;
-  if (Number.isNaN(year) || monthIdx < 0 || monthIdx > 11) {
-    return { short: monthKey, full: monthKey, year: yStr || 'UNDATED' };
-  }
-  const beYear = year + 543;
-  const beShort = String(beYear).slice(-2);
-  return {
-    short: `${THAI_MONTHS_SHORT[monthIdx]} ${beShort}`,
-    full: `${THAI_MONTHS_FULL[monthIdx]} ${beYear}`,
-    year: yStr,
-  };
-}
 
 const ASA_RISK_POINTS: Record<Exclude<AsaClass, ''>, number> = {
   I: 10,
@@ -261,6 +181,7 @@ export function DashboardView({
   wardOptions,
   onCreateNew,
   onSelectRecord,
+  onSelectRecordPostOp,
   isLoading,
 }: DashboardViewProps) {
   const [wardFilter, setWardFilter] = useState<string>('ALL');
@@ -281,7 +202,6 @@ export function DashboardView({
   const [operationSortBy, setOperationSortBy] = useState<'count' | 'risk'>('count');
   const [showAllOperations, setShowAllOperations] = useState<boolean>(false);
   const [operationSearch, setOperationSearch] = useState<string>('');
-  const [visitYearFilter, setVisitYearFilter] = useState<string>('ALL');
   const dashboardRef = useRef<HTMLDivElement | null>(null);
 
   const handlePrintDashboard = () => {
@@ -724,12 +644,6 @@ export function DashboardView({
     let genderFemale = 0;
     let genderUnspecified = 0;
 
-    // Elective Monthly Visit Coverage (% Pre-op & % Post-op per month)
-    const monthlyElectiveMap = new Map<
-      string,
-      { totalElective: number; preOpVisited: number; postOpVisited: number }
-    >();
-
     filtered.forEach((r) => {
       const ageNum = parseAgeInYears(r.age);
       if (ageNum === null) {
@@ -748,19 +662,6 @@ export function DashboardView({
       if (g === 'male') genderMale += 1;
       else if (g === 'female') genderFemale += 1;
       else genderUnspecified += 1;
-
-      if (getEffectiveScheduleType(r) === 'elective') {
-        const mKey = extractMonthKey(r);
-        const prev = monthlyElectiveMap.get(mKey) ?? {
-          totalElective: 0,
-          preOpVisited: 0,
-          postOpVisited: 0,
-        };
-        prev.totalElective += 1;
-        if (isPreOpVisited(r)) prev.preOpVisited += 1;
-        if (isPostOpVisited(r)) prev.postOpVisited += 1;
-        monthlyElectiveMap.set(mKey, prev);
-      }
     });
 
     const ageBrackets: AgeBracketItem[] = [
@@ -782,43 +683,6 @@ export function DashboardView({
         color: '#d8dfe9',
       });
     }
-
-    const allMonthlyElective: MonthlyElectiveVisitPoint[] = Array.from(monthlyElectiveMap.entries())
-      .sort(([a], [b]) => {
-        if (a === 'UNDATED') return 1;
-        if (b === 'UNDATED') return -1;
-        return a.localeCompare(b);
-      })
-      .map(([monthKey, counts]) => {
-        const meta = formatThaiMonthMeta(monthKey);
-        const preOpPct =
-          counts.totalElective > 0
-            ? Math.round((counts.preOpVisited / counts.totalElective) * 1000) / 10
-            : 0;
-        const postOpPct =
-          counts.totalElective > 0
-            ? Math.round((counts.postOpVisited / counts.totalElective) * 1000) / 10
-            : 0;
-        return {
-          monthKey,
-          label: meta.short,
-          fullLabel: meta.full,
-          year: meta.year,
-          totalElective: counts.totalElective,
-          preOpVisited: counts.preOpVisited,
-          postOpVisited: counts.postOpVisited,
-          preOpPct,
-          postOpPct,
-        };
-      });
-
-    const availableVisitYears = Array.from(
-      new Set(
-        allMonthlyElective
-          .map((m) => m.year)
-          .filter((y) => y !== 'UNDATED' && /^\d{4}$/.test(y)),
-      ),
-    ).sort();
 
     const comorbidityCounts = [
       { label: 'Diabetes Mellitus (DM)', count: filtered.filter((r) => r.formData.history.dm).length },
@@ -1265,8 +1129,6 @@ export function DashboardView({
       ageBrackets,
       ageUnspecified,
       genderSegments,
-      allMonthlyElective,
-      availableVisitYears,
       comorbidityCounts,
       wardList,
       operationList,
@@ -1336,14 +1198,6 @@ export function DashboardView({
     ? stats.postOpComplicationSummary.rankedPostComplications
     : stats.postOpComplicationSummary.rankedPostComplications.slice(0, 10);
   const maxPlan = Math.max(1, ...Object.values(stats.planCounts));
-  const effectiveVisitYear =
-    visitYearFilter !== 'ALL' && stats.availableVisitYears.includes(visitYearFilter)
-      ? visitYearFilter
-      : 'ALL';
-  const visibleMonthlyElective =
-    effectiveVisitYear === 'ALL'
-      ? stats.allMonthlyElective
-      : stats.allMonthlyElective.filter((m) => m.year === effectiveVisitYear);
 
   return (
     <div ref={dashboardRef} className="space-y-5">
@@ -1843,12 +1697,11 @@ export function DashboardView({
         </div>
       </div>
 
-      {/* Elective Monthly Pre-op & Post-op Visit Coverage Chart */}
-      <ElectiveMonthlyVisitChart
-        monthlyData={visibleMonthlyElective}
-        availableYears={stats.availableVisitYears}
-        selectedYear={effectiveVisitYear}
-        onSelectYear={setVisitYearFilter}
+      {/* Daily & Monthly Pre-op / Post-op Visit Completeness Tracker */}
+      <VisitCoverageSection
+        records={filtered}
+        onSelectRecord={onSelectRecord}
+        onSelectRecordPostOp={onSelectRecordPostOp}
       />
 
       {/* ASA I-VI (Elective vs Emergency) & Anesthetic Technique (GA / RA / GA+RA / MAC) */}

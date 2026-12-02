@@ -363,10 +363,10 @@ export function A4PrintSheet({ evaluation, previewMode = false }: A4PrintSheetPr
                   </div>
                 </div>
 
-                {/* 1.5 Previous operation / anesthesia — Always 4 dotted writing lines */}
+                {/* 1.5 Previous operation / anesthesia — Minimum 2 dotted writing lines */}
                 <div className="pt-0.5 space-y-0.5">
                   <div className="font-semibold">1.5 Previous operation / anesthesia</div>
-                  {renderDottedLines(filledPreviousOps, 4, {
+                  {renderDottedLines(filledPreviousOps, 2, {
                     numbered: true,
                     rowHeightClass: 'min-h-[15px]',
                     keyPrefix: 'prev_op',
@@ -459,10 +459,10 @@ export function A4PrintSheet({ evaluation, previewMode = false }: A4PrintSheetPr
               </div>
             </div>
 
-            {/* 5. Premedication — Always 4 numbered dotted writing lines */}
+            {/* 5. Premedication — Minimum 2 numbered dotted writing lines */}
             <div className="p-2 space-y-1 grow shrink-0">
               <div className="font-bold text-[11px]">5. Premedication</div>
-              {renderDottedLines(filledPremeds, 4, {
+              {renderDottedLines(filledPremeds, 2, {
                 numbered: true,
                 rowHeightClass: 'min-h-[17px]',
                 keyPrefix: 'premed',

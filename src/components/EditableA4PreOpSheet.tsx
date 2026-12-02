@@ -241,13 +241,13 @@ export function EditableA4PreOpSheet({
 
   const prevOpRows = useMemo(() => {
     const arr = Array.isArray(h.previousOps) ? h.previousOps : [];
-    const targetLen = Math.max(4, arr.length);
+    const targetLen = Math.max(2, arr.length);
     return Array.from({ length: targetLen }, (_, i) => arr[i] ?? '');
   }, [h.previousOps]);
 
   const premedRows = useMemo(() => {
     const arr = Array.isArray(pm.items) ? pm.items : [];
-    const targetLen = Math.max(4, arr.length);
+    const targetLen = Math.max(2, arr.length);
     return Array.from({ length: targetLen }, (_, i) => arr[i] ?? '');
   }, [pm.items]);
 
@@ -828,18 +828,20 @@ export function EditableA4PreOpSheet({
 
                 {/* 1.5 Previous operation / anesthesia */}
                 <div className="pt-0.5 space-y-0.5">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold">1.5 Previous operation / anesthesia</span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateHistory({ previousOps: [...prevOpRows, ''] })
-                      }
-                      className="text-[10px] text-pblue-700 hover:underline inline-flex items-center gap-0.5"
-                    >
-                      <Plus className="w-2.5 h-2.5" />
-                      เพิ่มแถว
-                    </button>
+                    {prevOpRows.length < 8 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateHistory({ previousOps: [...prevOpRows, ''] })
+                        }
+                        className="no-print text-[10px] text-pblue-700 hover:underline inline-flex items-center gap-0.5 whitespace-nowrap shrink-0"
+                      >
+                        <Plus className="w-2.5 h-2.5" />
+                        เพิ่มบรรทัด
+                      </button>
+                    )}
                   </div>
                   <div className="space-y-0.5">
                     {prevOpRows.map((opVal, idx) => (
@@ -857,6 +859,20 @@ export function EditableA4PreOpSheet({
                           }}
                           className={`${inlineInputBase} flex-1`}
                         />
+                        {prevOpRows.length > 2 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateHistory({
+                                previousOps: prevOpRows.filter((_, i) => i !== idx),
+                              })
+                            }
+                            aria-label="ลบบรรทัดประวัติผ่าตัด"
+                            className="no-print text-slate-400 hover:text-red-600 p-0.5 shrink-0"
+                          >
+                            <Trash2 className="w-2.5 h-2.5" />
+                          </button>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -1111,16 +1127,18 @@ export function EditableA4PreOpSheet({
 
               {/* 5. Premedication */}
               <div className="p-2.5 space-y-1.5 flex-1">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <div className="font-bold text-[12px]">5. Premedication</div>
-                  <button
-                    type="button"
-                    onClick={() => updatePremed({ items: [...premedRows, ''] })}
-                    className="no-print text-[10px] text-pblue-700 hover:underline inline-flex items-center gap-0.5"
-                  >
-                    <Plus className="w-2.5 h-2.5" />
-                    เพิ่มยา
-                  </button>
+                  {premedRows.length < 10 && (
+                    <button
+                      type="button"
+                      onClick={() => updatePremed({ items: [...premedRows, ''] })}
+                      className="no-print text-[10px] text-pblue-700 hover:underline inline-flex items-center gap-0.5 whitespace-nowrap shrink-0"
+                    >
+                      <Plus className="w-2.5 h-2.5" />
+                      เพิ่มบรรทัด
+                    </button>
+                  )}
                 </div>
                 <div className="no-print flex flex-wrap items-center gap-1 py-0.5">
                   <span className="text-[10px] font-semibold text-slate-600 shrink-0">
@@ -1163,6 +1181,20 @@ export function EditableA4PreOpSheet({
                         }}
                         className={`${inlineInputBase} flex-1`}
                       />
+                      {premedRows.length > 2 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updatePremed({
+                              items: premedRows.filter((_, i) => i !== idx),
+                            })
+                          }
+                          aria-label="ลบบรรทัด Premedication"
+                          className="no-print text-slate-400 hover:text-red-600 p-0.5 shrink-0"
+                        >
+                          <Trash2 className="w-2.5 h-2.5" />
+                        </button>
+                      )}
                     </div>
                   ))}
                 </div>

@@ -1566,11 +1566,30 @@ function insertPremedLine(items: string[], line: string): void {
 
 function normalizePremedSlots(items: string[], compactNonEmpty: boolean): string[] {
   const list = compactNonEmpty ? items.filter((x) => x.trim().length > 0) : [...items];
-  const minSlots = Math.max(4, list.length);
+  const minSlots = Math.max(2, list.length);
   while (list.length < minSlots && list.length < 10) {
     list.push('');
   }
   return list.slice(0, 10);
+}
+
+function normalizeSlotLines(
+  rawArr: unknown,
+  minSlots: number,
+  maxSlots: number,
+  fallback: string[],
+): string[] {
+  if (!Array.isArray(rawArr)) return [...fallback];
+  const normalized = rawArr
+    .slice(0, maxSlots)
+    .map((item) => (typeof item === 'string' ? item : ''));
+  while (normalized.length > minSlots && !normalized[normalized.length - 1].trim()) {
+    normalized.pop();
+  }
+  while (normalized.length < minSlots) {
+    normalized.push('');
+  }
+  return normalized;
 }
 
 export function syncPremedicationWithMedications(
@@ -2096,9 +2115,12 @@ export function hydrateEvaluationRecord(
         otherUnderlying: Array.isArray(rawHist.otherUnderlying)
           ? rawHist.otherUnderlying
           : base.formData.history.otherUnderlying,
-        previousOps: Array.isArray(rawHist.previousOps)
-          ? rawHist.previousOps
-          : base.formData.history.previousOps,
+        previousOps: normalizeSlotLines(
+          rawHist.previousOps,
+          2,
+          8,
+          base.formData.history.previousOps,
+        ),
         drugAddictionTypes: Array.isArray(rawHist.drugAddictionTypes)
           ? rawHist.drugAddictionTypes
           : [],
@@ -2160,7 +2182,12 @@ export function hydrateEvaluationRecord(
       premedication: {
         ...base.formData.premedication,
         ...rawPm,
-        items: Array.isArray(rawPm.items) ? rawPm.items : base.formData.premedication.items,
+        items: normalizeSlotLines(
+          rawPm.items,
+          2,
+          10,
+          base.formData.premedication.items,
+        ),
       },
       consult: typeof rawFd.consult === 'string' ? rawFd.consult : '',
       consultTypes: Array.isArray(rawFd.consultTypes)
@@ -2427,7 +2454,7 @@ export function createEmptyEvaluation(
         otherUnderlying: [''],
         underlyingDetail: '',
         medication: '',
-        previousOps: ['', '', ''],
+        previousOps: ['', ''],
         previousOpComplication: '',
         drinkingStatus: 'none',
         drinkingAmount: '',
@@ -2551,7 +2578,7 @@ export function createEmptyEvaluation(
         prepStatusDetail: '',
       },
       premedication: {
-        items: ['', '', '', ''],
+        items: ['', ''],
         npoTime: '',
         lastMealTime: '',
         lastWaterTime: '',

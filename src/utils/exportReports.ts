@@ -415,7 +415,7 @@ export function exportSingleHtmlReport(record: PreAnestheticEvaluation) {
         <div class="field"><strong>Medication:</strong>${dottedRows(getMedicationLines(h.medication), 7, false)}</div>
         <div class="field">
           <strong>1.5 Previous operation / anesthesia:</strong>
-          ${dottedRows(h.previousOps || [], 4, true)}
+          ${dottedRows(h.previousOps || [], 2, true)}
         </div>
         <div class="field" style="display:flex;align-items:flex-end;gap:4px;"><strong>Complication:</strong><span class="dotted-line">${esc(h.previousOpComplication || '') || '&nbsp;'}</span></div>
         <div class="field" style="white-space:nowrap;font-size:10px;"><strong>1.6 Drinking:</strong> ${radioMark(h.drinkingStatus === 'no', 'No')}${radioMark(h.drinkingStatus === 'yes', 'Yes')}ปริมาณ ${blankSlot(h.drinkingAmount, 54)} ${blankSlot(h.drinkingDaysPerWeek, 20)} วัน/wk จำนวน ${blankSlot(h.drinkingYears, 20)} ${h.drinkingDurationUnit === 'months' ? 'เดือน' : 'ปี'}${
@@ -432,7 +432,7 @@ export function exportSingleHtmlReport(record: PreAnestheticEvaluation) {
         <div class="field"><strong>3.3 Other (ex. CT):</strong>${dottedRows((inv.other || '').split(/\r?\n/), 4, false)}</div>
 
         <div class="sec-title" style="margin-top:6px;">5. Premedication</div>
-        <div class="field">${dottedRows(pm.items || [], 4, true)}</div>
+        <div class="field">${dottedRows(pm.items || [], 2, true)}</div>
         <div class="field" style="margin-top:3px;padding:2px 6px;border:1px solid #0f172a;background:#fffbeb;font-size:11px;font-weight:700;color:#0f172a;">NPO: ${esc(pm.npoTime || '__________________')}${
           pm.lastMealTime || pm.lastWaterTime
             ? `<div style="font-size:11px;font-weight:600;color:#78350f;margin-top:2px;">${[

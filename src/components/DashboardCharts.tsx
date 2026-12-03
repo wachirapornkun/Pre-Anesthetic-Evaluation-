@@ -600,6 +600,8 @@ interface AsaElectiveEmergencyChartProps {
   totalEmergency: number;
   activeAsaFilter: string;
   onSelectAsa: (cls: string) => void;
+  headerAction?: React.ReactNode;
+  footerSlot?: React.ReactNode;
 }
 
 export function AsaElectiveEmergencyChart({
@@ -609,6 +611,8 @@ export function AsaElectiveEmergencyChart({
   totalEmergency,
   activeAsaFilter,
   onSelectAsa,
+  headerAction,
+  footerSlot,
 }: AsaElectiveEmergencyChartProps) {
   const [hoveredCls, setHoveredCls] = useState<string | null>(null);
 
@@ -649,7 +653,7 @@ export function AsaElectiveEmergencyChart({
             คลิกที่ ASA Class เพื่อกรองเคส · Elective {totalElective} ราย · Emergency {totalEmergency} ราย
           </p>
         </div>
-        <div className="flex items-center gap-3 text-xs text-slate-600">
+        <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
           <span className="inline-flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-xs bg-pblue-400 inline-block" />
             <span>Elective</span>
@@ -658,6 +662,7 @@ export function AsaElectiveEmergencyChart({
             <span className="w-2.5 h-2.5 rounded-xs bg-prose-400 inline-block" />
             <span>Emergency (E)</span>
           </span>
+          {headerAction}
         </div>
       </div>
 
@@ -843,6 +848,7 @@ export function AsaElectiveEmergencyChart({
           </tbody>
         </table>
       </div>
+      {footerSlot}
     </div>
   );
 }
@@ -1594,7 +1600,7 @@ export interface ComplicationCombinedItem {
   totalEvents: number;
 }
 
-function getIntegerChartAxis(rawMax: number): { max: number; ticks: number[] } {
+export function getIntegerChartAxis(rawMax: number): { max: number; ticks: number[] } {
   const safeMax = Math.max(1, rawMax);
   const max = getNiceChartMax(safeMax);
   const rawTicks = [0, 0.25, 0.5, 0.75, 1].map((r) => Math.round(max * r));

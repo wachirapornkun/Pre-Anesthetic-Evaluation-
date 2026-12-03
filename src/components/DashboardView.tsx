@@ -79,10 +79,21 @@ import {
 } from './DashboardCharts';
 import { VisitCoverageSection } from './VisitCoverageSection';
 import {
+  buildMonthlyAllTopicsDataset,
+  InlineMonthlySectionTopic,
+  InlineMonthlyTopicDrawer,
+  MonthlyAllTopicsPanel,
+  MonthlyToggleButton,
+} from './MonthlyAllTopicsSection';
+import {
   buildOrganSystemSummary,
   ORGAN_SYSTEMS,
   OrganSystemKey,
 } from '../utils/organSystemClassifier';
+import {
+  extractOperationComponents,
+  pickPreferredOperationLabel,
+} from '../utils/operationParser';
 
 interface DashboardViewProps {
   records: PreAnestheticEvaluation[];
@@ -142,10 +153,6 @@ function getSurgicalProcedureRiskPoints(operation: string): number {
   return 6;
 }
 
-function normalizeOperationKey(raw: string): string {
-  return raw.trim().replace(/\s+/g, ' ').toLowerCase();
-}
-
 interface CaseRiskProfile {
   score: number;
   isHighRisk: boolean;
@@ -169,7 +176,15 @@ function computeCaseRiskProfile(record: PreAnestheticEvaluation): CaseRiskProfil
   if (mallampati === 'IV') score += 12;
   else if (mallampati === 'III') score += 6;
 
-  score += getSurgicalProcedureRiskPoints(record.operation);
+  const opComponents = extractOperationComponents(record.operation);
+  const opRisk =
+    opComponents.length > 0
+      ? Math.max(
+          getSurgicalProcedureRiskPoints(record.operation),
+          ...opComponents.map((part) => getSurgicalProcedureRiskPoints(part.label)),
+        )
+      : getSurgicalProcedureRiskPoints(record.operation);
+  score += opRisk;
 
   if (autoProblems.length > 0) {
     const topProblemScore = autoProblems[0].severityScore;
@@ -238,7 +253,40 @@ export function DashboardView({
   const [operationSortBy, setOperationSortBy] = useState<'count' | 'risk'>('count');
   const [showAllOperations, setShowAllOperations] = useState<boolean>(false);
   const [operationSearch, setOperationSearch] = useState<string>('');
+  const [openMonthlyCards, setOpenMonthlyCards] = useState<
+    Partial<Record<InlineMonthlySectionTopic, boolean>>
+  >({});
   const dashboardRef = useRef<HTMLDivElement | null>(null);
+
+  const ALL_MONTHLY_CARD_TOPICS: InlineMonthlySectionTopic[] = [
+    'schedule_split',
+    'postponement',
+    'not_visited',
+    'cancellation',
+    'asa',
+    'anesthesia_tech',
+    'anesthesia_duration',
+    'age',
+    'gender',
+    'organ_systems',
+    'complications',
+    'ward',
+    'operation',
+  ];
+  const areAllMonthlyCardsOpen = ALL_MONTHLY_CARD_TOPICS.every((t) =>
+    Boolean(openMonthlyCards[t]),
+  );
+  const toggleMonthlyCard = (topic: InlineMonthlySectionTopic) => {
+    setOpenMonthlyCards((prev) => ({ ...prev, [topic]: !prev[topic] }));
+  };
+  const toggleAllMonthlyCards = () => {
+    const nextVal = !areAllMonthlyCardsOpen;
+    const nextState: Partial<Record<InlineMonthlySectionTopic, boolean>> = {};
+    ALL_MONTHLY_CARD_TOPICS.forEach((t) => {
+      nextState[t] = nextVal;
+    });
+    setOpenMonthlyCards(nextState);
+  };
 
   const handlePrintDashboard = () => {
     const { opened, onCleanupReady } = attemptNativePrintSync();
@@ -299,36 +347,32 @@ export function DashboardView({
       { key: string; labelCounts: Map<string, number>; count: number; maxRisk: number }
     >();
     activeRecords.forEach((r) => {
-      const cleanedLabel = r.operation.trim().replace(/\s+/g, ' ');
-      if (!cleanedLabel) return;
-      const normKey = normalizeOperationKey(cleanedLabel);
+      const components = extractOperationComponents(r.operation);
+      if (components.length === 0) return;
       const riskScore = riskById.get(r.id)?.score ?? 0;
-      const prev = statsMap.get(normKey) || {
-        key: normKey,
-        labelCounts: new Map<string, number>(),
-        count: 0,
-        maxRisk: 0,
-      };
-      prev.labelCounts.set(cleanedLabel, (prev.labelCounts.get(cleanedLabel) || 0) + 1);
-      statsMap.set(normKey, {
-        key: normKey,
-        labelCounts: prev.labelCounts,
-        count: prev.count + 1,
-        maxRisk: Math.max(prev.maxRisk, riskScore),
+      components.forEach((comp) => {
+        const prev = statsMap.get(comp.key) || {
+          key: comp.key,
+          labelCounts: new Map<string, number>(),
+          count: 0,
+          maxRisk: 0,
+        };
+        prev.labelCounts.set(comp.label, (prev.labelCounts.get(comp.label) || 0) + 1);
+        statsMap.set(comp.key, {
+          key: comp.key,
+          labelCounts: prev.labelCounts,
+          count: prev.count + 1,
+          maxRisk: Math.max(prev.maxRisk, riskScore),
+        });
       });
     });
     return Array.from(statsMap.values())
-      .map((entry) => {
-        let bestLabel = entry.key;
-        let bestCount = -1;
-        entry.labelCounts.forEach((cnt, lbl) => {
-          if (cnt > bestCount) {
-            bestCount = cnt;
-            bestLabel = lbl;
-          }
-        });
-        return { key: entry.key, label: bestLabel, count: entry.count, maxRisk: entry.maxRisk };
-      })
+      .map((entry) => ({
+        key: entry.key,
+        label: pickPreferredOperationLabel(entry.labelCounts, entry.key),
+        count: entry.count,
+        maxRisk: entry.maxRisk,
+      }))
       .sort(
         (a, b) =>
           b.count - a.count ||
@@ -376,10 +420,13 @@ export function DashboardView({
         return false;
       }
 
-      const opKey = normalizeOperationKey(r.operation);
+      const opComponents = extractOperationComponents(r.operation);
       if (operationFilter === UNSPECIFIED_KEY) {
-        if (opKey !== '') return false;
-      } else if (operationFilter !== 'ALL' && opKey !== operationFilter) {
+        if (opComponents.length > 0) return false;
+      } else if (
+        operationFilter !== 'ALL' &&
+        !opComponents.some((comp) => comp.key === operationFilter)
+      ) {
         return false;
       }
 
@@ -622,6 +669,21 @@ export function DashboardView({
       };
     });
   }, [baseFilteredBeforeMonth, cancelledScopedBeforeMonth, scheduleFilter]);
+
+  const monthlyTopicsDataset = useMemo(
+    () =>
+      buildMonthlyAllTopicsDataset({
+        scopedActiveBeforeMonth:
+          scheduleFilter === 'ALL'
+            ? baseFilteredBeforeMonth
+            : baseFilteredBeforeMonth.filter(
+                (r) => getEffectiveScheduleType(r) === scheduleFilter,
+              ),
+        allScheduleActiveBeforeMonth: baseFilteredBeforeMonth,
+        cancelledScopedBeforeMonth,
+      }),
+    [baseFilteredBeforeMonth, cancelledScopedBeforeMonth, scheduleFilter],
+  );
 
   const baseFilteredBeforeSchedule = useMemo(() => {
     if (monthFilter === 'ALL') return baseFilteredBeforeMonth;
@@ -1120,34 +1182,40 @@ export function DashboardView({
       const wKey = r.ward.trim() || UNSPECIFIED_KEY;
       wardCounts.set(wKey, (wardCounts.get(wKey) || 0) + 1);
 
-      const cleanedOp = r.operation.trim().replace(/\s+/g, ' ');
-      const opKey = cleanedOp ? normalizeOperationKey(cleanedOp) : UNSPECIFIED_KEY;
+      const opComponents = extractOperationComponents(r.operation);
       const risk = riskById.get(r.id) ?? computeCaseRiskProfile(r);
-      const prev = operationAgg.get(opKey) || {
-        count: 0,
-        totalRisk: 0,
-        maxRisk: 0,
-        highRiskCount: 0,
-        highAsaCount: 0,
-        emergencyCount: 0,
-        airwayCount: 0,
-        complicationCount: 0,
-        labelCounts: new Map<string, number>(),
-      };
-      if (cleanedOp) {
-        prev.labelCounts.set(cleanedOp, (prev.labelCounts.get(cleanedOp) || 0) + 1);
-      }
-      operationAgg.set(opKey, {
-        count: prev.count + 1,
-        totalRisk: prev.totalRisk + risk.score,
-        maxRisk: Math.max(prev.maxRisk, risk.score),
-        highRiskCount: prev.highRiskCount + (risk.isHighRisk ? 1 : 0),
-        highAsaCount: prev.highAsaCount + (['III', 'IV', 'V', 'VI'].includes(r.asaClass) ? 1 : 0),
-        emergencyCount:
-          prev.emergencyCount + (r.asaEmergency || r.scheduleType === 'emergency' ? 1 : 0),
-        airwayCount: prev.airwayCount + (r.expectedDifficultAirway ? 1 : 0),
-        complicationCount: prev.complicationCount + (r.hasComplication ? 1 : 0),
-        labelCounts: prev.labelCounts,
+      const opTargets =
+        opComponents.length > 0
+          ? opComponents
+          : [{ key: UNSPECIFIED_KEY, label: 'ไม่ระบุการผ่าตัด' }];
+
+      opTargets.forEach((comp) => {
+        const prev = operationAgg.get(comp.key) || {
+          count: 0,
+          totalRisk: 0,
+          maxRisk: 0,
+          highRiskCount: 0,
+          highAsaCount: 0,
+          emergencyCount: 0,
+          airwayCount: 0,
+          complicationCount: 0,
+          labelCounts: new Map<string, number>(),
+        };
+        if (comp.key !== UNSPECIFIED_KEY) {
+          prev.labelCounts.set(comp.label, (prev.labelCounts.get(comp.label) || 0) + 1);
+        }
+        operationAgg.set(comp.key, {
+          count: prev.count + 1,
+          totalRisk: prev.totalRisk + risk.score,
+          maxRisk: Math.max(prev.maxRisk, risk.score),
+          highRiskCount: prev.highRiskCount + (risk.isHighRisk ? 1 : 0),
+          highAsaCount: prev.highAsaCount + (['III', 'IV', 'V', 'VI'].includes(r.asaClass) ? 1 : 0),
+          emergencyCount:
+            prev.emergencyCount + (r.asaEmergency || r.scheduleType === 'emergency' ? 1 : 0),
+          airwayCount: prev.airwayCount + (r.expectedDifficultAirway ? 1 : 0),
+          complicationCount: prev.complicationCount + (r.hasComplication ? 1 : 0),
+          labelCounts: prev.labelCounts,
+        });
       });
     });
 
@@ -1161,16 +1229,10 @@ export function DashboardView({
 
     const operationList = Array.from(operationAgg.entries())
       .map(([key, agg]) => {
-        let label = key === UNSPECIFIED_KEY ? 'ไม่ระบุการผ่าตัด' : key;
-        if (key !== UNSPECIFIED_KEY) {
-          let bestCount = -1;
-          agg.labelCounts.forEach((cnt, lbl) => {
-            if (cnt > bestCount) {
-              bestCount = cnt;
-              label = lbl;
-            }
-          });
-        }
+        const label =
+          key === UNSPECIFIED_KEY
+            ? 'ไม่ระบุการผ่าตัด'
+            : pickPreferredOperationLabel(agg.labelCounts, key);
         return {
           key,
           label,
@@ -1196,6 +1258,7 @@ export function DashboardView({
           a.label.localeCompare(b.label, 'th')
         );
       });
+    const totalProcedureCount = operationList.reduce((sum, item) => sum + item.count, 0);
 
     const postOpComplicationSummary = (() => {
       const compMap = new Map<
@@ -1562,6 +1625,7 @@ export function DashboardView({
       comorbidityCounts,
       wardList,
       operationList,
+      totalProcedureCount,
       postOpComplicationSummary,
       postponementSummary,
       preOpDraftSummary,
@@ -1918,17 +1982,37 @@ export function DashboardView({
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2 text-xs font-mono tabular-nums text-slate-600">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums text-slate-600">
             <span>
               {monthFilter === 'ALL'
                 ? `รวม ${monthlySummaryRows.length} เดือน`
                 : `กำลังแสดง: ${formatThaiMonthYearLabel(monthFilter).fullLabel}`}
             </span>
+            <button
+              type="button"
+              onClick={toggleAllMonthlyCards}
+              className={`no-print font-sans inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap ${
+                areAllMonthlyCardsOpen
+                  ? 'bg-pblue-50 border-pblue-300 text-pblue-800'
+                  : 'bg-slate-50 border-pborder text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <Calendar className="w-3.5 h-3.5" />
+              {areAllMonthlyCardsOpen
+                ? 'ซ่อนตารางรายเดือนในการ์ดย่อย'
+                : 'เปิดตารางรายเดือนทุกหัวข้อด้านล่าง'}
+            </button>
           </div>
         </div>
 
         <MonthlyDashboardSummaryChart
           rows={monthlySummaryRows}
+          activeMonth={monthFilter}
+          onSelectMonth={setMonthFilter}
+        />
+
+        <MonthlyAllTopicsPanel
+          dataset={monthlyTopicsDataset}
           activeMonth={monthFilter}
           onSelectMonth={setMonthFilter}
         />
@@ -1945,7 +2029,7 @@ export function DashboardView({
               เปรียบเทียบสัดส่วนใบ Pre-op สถานะการเยี่ยม ความเสี่ยง (ASA III–VI / DA) และการเยี่ยม Post-op · คลิกการ์ดเพื่อกรองดูข้อมูลทั้งแดชบอร์ด
             </p>
           </div>
-          <div className="flex items-center gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="font-mono tabular-nums text-slate-600">
               รวม <strong className="text-[#243040]">{scheduleSplit.total}</strong> ใบ
             </span>
@@ -1958,6 +2042,10 @@ export function DashboardView({
                 แสดงทุกเคส
               </button>
             )}
+            <MonthlyToggleButton
+              isOpen={Boolean(openMonthlyCards.schedule_split)}
+              onToggle={() => toggleMonthlyCard('schedule_split')}
+            />
           </div>
         </div>
 
@@ -2084,6 +2172,14 @@ export function DashboardView({
             })}
           </div>
         </div>
+        {openMonthlyCards.schedule_split && (
+          <InlineMonthlyTopicDrawer
+            topic="schedule_split"
+            dataset={monthlyTopicsDataset}
+            activeMonth={monthFilter}
+            onSelectMonth={setMonthFilter}
+          />
+        )}
       </div>
 
       {/* Surgery Postponement & Pre-op Draft / Not-Visited Analytics Row */}
@@ -2099,7 +2195,7 @@ export function DashboardView({
                 เก็บข้อมูลเหตุผลการเลื่อนผ่าตัด เช่น ไม่มีเลือด, พบ PE, หายใจเหนื่อย, Investigation / Consult เพิ่ม · คลิกเพื่อกรองรายชื่อ
               </p>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() =>
@@ -2124,6 +2220,10 @@ export function DashboardView({
                   ล้างกรอง
                 </button>
               )}
+              <MonthlyToggleButton
+                isOpen={Boolean(openMonthlyCards.postponement)}
+                onToggle={() => toggleMonthlyCard('postponement')}
+              />
             </div>
           </div>
 
@@ -2203,7 +2303,15 @@ export function DashboardView({
                   })}
                 </div>
               </div>
-            </>
+              </>
+          )}
+          {openMonthlyCards.postponement && (
+            <InlineMonthlyTopicDrawer
+              topic="postponement"
+              dataset={monthlyTopicsDataset}
+              activeMonth={monthFilter}
+              onSelectMonth={setMonthFilter}
+            />
           )}
         </div>
 
@@ -2218,7 +2326,7 @@ export function DashboardView({
                 ติดตามใบเยี่ยม Pre-op ฉบับร่างและเหตุผลที่ไม่ได้เยี่ยม เช่น ผู้ป่วยไม่มาตามนัด ยกเลิกผ่าตัด อื่นๆ · คลิกเพื่อกรองรายชื่อ
               </p>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() =>
@@ -2244,6 +2352,10 @@ export function DashboardView({
                   ล้างกรอง
                 </button>
               )}
+              <MonthlyToggleButton
+                isOpen={Boolean(openMonthlyCards.not_visited)}
+                onToggle={() => toggleMonthlyCard('not_visited')}
+              />
             </div>
           </div>
 
@@ -2377,6 +2489,14 @@ export function DashboardView({
               </div>
             </>
           )}
+          {openMonthlyCards.not_visited && (
+            <InlineMonthlyTopicDrawer
+              topic="not_visited"
+              dataset={monthlyTopicsDataset}
+              activeMonth={monthFilter}
+              onSelectMonth={setMonthFilter}
+            />
+          )}
         </div>
       </div>
 
@@ -2414,6 +2534,10 @@ export function DashboardView({
                 ล้างกรอง
               </button>
             )}
+            <MonthlyToggleButton
+              isOpen={Boolean(openMonthlyCards.cancellation)}
+              onToggle={() => toggleMonthlyCard('cancellation')}
+            />
           </div>
         </div>
 
@@ -2504,6 +2628,14 @@ export function DashboardView({
             </div>
           </div>
         )}
+        {openMonthlyCards.cancellation && (
+          <InlineMonthlyTopicDrawer
+            topic="cancellation"
+            dataset={monthlyTopicsDataset}
+            activeMonth={monthFilter}
+            onSelectMonth={setMonthFilter}
+          />
+        )}
       </div>
 
       {/* Daily & Monthly Pre-op / Post-op Visit Completeness Tracker */}
@@ -2513,7 +2645,7 @@ export function DashboardView({
         onSelectRecordPostOp={onSelectRecordPostOp}
       />
 
-      {/* ASA I-VI (Elective vs Emergency) & Anesthetic Technique (GA / RA / GA+RA / MAC) */}
+      {/* ASA I-VI (Elective vs Emergency) & Anesthetic Technique (1. GA & GA+RA · 2. RA & RA+PNB · 3. PNB · 4. MAC) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <AsaElectiveEmergencyChart
           rows={stats.asaSplitRows}
@@ -2522,6 +2654,22 @@ export function DashboardView({
           totalEmergency={stats.emergencyCount}
           activeAsaFilter={asaFilter}
           onSelectAsa={setAsaFilter}
+          headerAction={
+            <MonthlyToggleButton
+              isOpen={Boolean(openMonthlyCards.asa)}
+              onToggle={() => toggleMonthlyCard('asa')}
+            />
+          }
+          footerSlot={
+            openMonthlyCards.asa ? (
+              <InlineMonthlyTopicDrawer
+                topic="asa"
+                dataset={monthlyTopicsDataset}
+                activeMonth={monthFilter}
+                onSelectMonth={setMonthFilter}
+              />
+            ) : undefined
+          }
         />
 
         {/* Anesthetic Plan Breakdown (1. GA & GA+RA · 2. RA & RA+PNB · 3. PNB · 4. MAC + Sub-methods) */}
@@ -2535,9 +2683,15 @@ export function DashboardView({
                 1. GA &amp; GA+RA · 2. RA &amp; RA+PNB · 3. PNB · 4. MAC
               </p>
             </div>
-            <span className="text-xs font-mono tabular-nums text-slate-500 whitespace-nowrap">
-              {stats.total} ราย
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-mono tabular-nums text-slate-500 whitespace-nowrap">
+                {stats.total} ราย
+              </span>
+              <MonthlyToggleButton
+                isOpen={Boolean(openMonthlyCards.anesthesia_tech)}
+                onToggle={() => toggleMonthlyCard('anesthesia_tech')}
+              />
+            </div>
           </div>
 
           <DonutChart
@@ -2581,6 +2735,14 @@ export function DashboardView({
               })}
             </div>
           </div>
+          {openMonthlyCards.anesthesia_tech && (
+            <InlineMonthlyTopicDrawer
+              topic="anesthesia_tech"
+              dataset={monthlyTopicsDataset}
+              activeMonth={monthFilter}
+              onSelectMonth={setMonthFilter}
+            />
+          )}
         </div>
       </div>
 
@@ -2623,6 +2785,10 @@ export function DashboardView({
                 </span>
               </>
             )}
+            <MonthlyToggleButton
+              isOpen={Boolean(openMonthlyCards.anesthesia_duration)}
+              onToggle={() => toggleMonthlyCard('anesthesia_duration')}
+            />
           </div>
         </div>
 
@@ -2632,6 +2798,15 @@ export function DashboardView({
           overallAvgMinutes={stats.anesthesiaDurationStats.overallAvgMinutes}
           totalCases={stats.total}
         />
+
+        {openMonthlyCards.anesthesia_duration && (
+          <InlineMonthlyTopicDrawer
+            topic="anesthesia_duration"
+            dataset={monthlyTopicsDataset}
+            activeMonth={monthFilter}
+            onSelectMonth={setMonthFilter}
+          />
+        )}
       </div>
 
       {/* Patient Demographics Row (Age Brackets & Gender) */}
@@ -2647,15 +2822,29 @@ export function DashboardView({
                 แบ่งช่วง ≤ 1 ปี · 1–12 ปี · 12–64 ปี · ≥ 65 ปี
               </p>
             </div>
-            <span className="text-xs text-slate-500 font-mono tabular-nums whitespace-nowrap">
-              {stats.total} ราย
-            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-xs text-slate-500 font-mono tabular-nums whitespace-nowrap">
+                {stats.total} ราย
+              </span>
+              <MonthlyToggleButton
+                isOpen={Boolean(openMonthlyCards.age)}
+                onToggle={() => toggleMonthlyCard('age')}
+              />
+            </div>
           </div>
           <AgeBracketChart
             brackets={stats.ageBrackets}
             unspecifiedCount={stats.ageUnspecified}
             total={stats.total}
           />
+          {openMonthlyCards.age && (
+            <InlineMonthlyTopicDrawer
+              topic="age"
+              dataset={monthlyTopicsDataset}
+              activeMonth={monthFilter}
+              onSelectMonth={setMonthFilter}
+            />
+          )}
         </div>
 
         {/* Gender Distribution: Male / Female */}
@@ -2669,15 +2858,29 @@ export function DashboardView({
                 อ่านจากช่องเพศหรือคำนำหน้าชื่อผู้ป่วยอัตโนมัติ
               </p>
             </div>
-            <span className="text-xs text-slate-500 font-mono tabular-nums whitespace-nowrap">
-              {stats.total} ราย
-            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-xs text-slate-500 font-mono tabular-nums whitespace-nowrap">
+                {stats.total} ราย
+              </span>
+              <MonthlyToggleButton
+                isOpen={Boolean(openMonthlyCards.gender)}
+                onToggle={() => toggleMonthlyCard('gender')}
+              />
+            </div>
           </div>
           <DonutChart
             segments={stats.genderSegments}
             total={stats.total}
             centerLabel="ผู้ป่วยทั้งหมด"
           />
+          {openMonthlyCards.gender && (
+            <InlineMonthlyTopicDrawer
+              topic="gender"
+              dataset={monthlyTopicsDataset}
+              activeMonth={monthFilter}
+              onSelectMonth={setMonthFilter}
+            />
+          )}
         </div>
       </div>
 
@@ -2714,6 +2917,10 @@ export function DashboardView({
                 )
               </button>
             )}
+            <MonthlyToggleButton
+              isOpen={Boolean(openMonthlyCards.organ_systems)}
+              onToggle={() => toggleMonthlyCard('organ_systems')}
+            />
           </div>
         </div>
 
@@ -2724,6 +2931,15 @@ export function DashboardView({
           selectedSystem={organSystemFilter}
           onSelectSystem={setOrganSystemFilter}
         />
+
+        {openMonthlyCards.organ_systems && (
+          <InlineMonthlyTopicDrawer
+            topic="organ_systems"
+            dataset={monthlyTopicsDataset}
+            activeMonth={monthFilter}
+            onSelectMonth={setMonthFilter}
+          />
+        )}
 
         {/* Expandable 9-System Full Detail Cards */}
         <div className="no-print pt-1 flex items-center justify-between border-t border-slate-100">
@@ -2895,6 +3111,10 @@ export function DashboardView({
                 ล้างตัวกรอง ({complicationFilter.phase === 'peri' ? 'Peri-op' : 'Post-op'})
               </button>
             )}
+            <MonthlyToggleButton
+              isOpen={Boolean(openMonthlyCards.complications)}
+              onToggle={() => toggleMonthlyCard('complications')}
+            />
           </div>
         </div>
 
@@ -3034,6 +3254,14 @@ export function DashboardView({
             />
           </div>
         </div>
+        {openMonthlyCards.complications && (
+          <InlineMonthlyTopicDrawer
+            topic="complications"
+            dataset={monthlyTopicsDataset}
+            activeMonth={monthFilter}
+            onSelectMonth={setMonthFilter}
+          />
+        )}
       </div>
 
       {/* Dedicated Ward vs Operation Breakdown Row */}
@@ -3049,9 +3277,15 @@ export function DashboardView({
                 คลิกชื่อหอผู้ป่วยเพื่อกรองข้อมูลเฉพาะหอผู้ป่วยนั้น
               </p>
             </div>
-            <span className="text-xs text-pgreen-800 font-mono tabular-nums whitespace-nowrap shrink-0">
-              {stats.wardList.length} หอผู้ป่วย · {stats.total} ราย
-            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-xs text-pgreen-800 font-mono tabular-nums whitespace-nowrap shrink-0">
+                {stats.wardList.length} หอผู้ป่วย · {stats.total} ราย
+              </span>
+              <MonthlyToggleButton
+                isOpen={Boolean(openMonthlyCards.ward)}
+                onToggle={() => toggleMonthlyCard('ward')}
+              />
+            </div>
           </div>
 
           {stats.wardList.length === 0 ? (
@@ -3092,6 +3326,14 @@ export function DashboardView({
               })}
             </div>
           )}
+          {openMonthlyCards.ward && (
+            <InlineMonthlyTopicDrawer
+              topic="ward"
+              dataset={monthlyTopicsDataset}
+              activeMonth={monthFilter}
+              onSelectMonth={setMonthFilter}
+            />
+          )}
         </div>
 
         {/* Operation Breakdown (Sorted by Count Highest -> Lowest by default) */}
@@ -3105,33 +3347,41 @@ export function DashboardView({
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
                 {operationSortBy === 'count'
-                  ? `เรียงจากมากสุด → น้อยสุด · ${stats.operationList.length} หัตถการ · ${stats.total} ราย (คลิกเพื่อกรอง)`
+                  ? stats.totalProcedureCount > stats.total
+                    ? `เรียงจากมากสุด → น้อยสุด · ${stats.operationList.length} ชนิด · รวม ${stats.totalProcedureCount} หัตถการ (จาก ${stats.total} ราย · แยกนับหัตถการร่วม)`
+                    : `เรียงจากมากสุด → น้อยสุด · ${stats.operationList.length} หัตถการ · ${stats.total} ราย (คลิกเพื่อกรอง)`
                   : `เรียงจากความเสี่ยงมากสุด → น้อยสุด · ${stats.operationList.length} หัตถการ (คลิกเพื่อกรอง)`}
               </p>
             </div>
-            <div className="no-print inline-flex items-center rounded-lg border border-pblue-200 bg-pblue-50/60 p-0.5 text-[11px]">
-              <button
-                type="button"
-                onClick={() => setOperationSortBy('count')}
-                className={`px-2 py-1 rounded-md font-medium transition-colors whitespace-nowrap ${
-                  operationSortBy === 'count'
-                    ? 'bg-white text-pblue-800 shadow-2xs font-semibold'
-                    : 'text-slate-600 hover:text-pblue-800'
-                }`}
-              >
-                มากสุด → น้อยสุด
-              </button>
-              <button
-                type="button"
-                onClick={() => setOperationSortBy('risk')}
-                className={`px-2 py-1 rounded-md font-medium transition-colors whitespace-nowrap ${
-                  operationSortBy === 'risk'
-                    ? 'bg-white text-prose-800 shadow-2xs font-semibold'
-                    : 'text-slate-600 hover:text-prose-800'
-                }`}
-              >
-                เรียงตาม Risk
-              </button>
+            <div className="no-print flex flex-wrap items-center gap-1.5">
+              <div className="inline-flex items-center rounded-lg border border-pblue-200 bg-pblue-50/60 p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setOperationSortBy('count')}
+                  className={`px-2 py-1 rounded-md font-medium transition-colors whitespace-nowrap ${
+                    operationSortBy === 'count'
+                      ? 'bg-white text-pblue-800 shadow-2xs font-semibold'
+                      : 'text-slate-600 hover:text-pblue-800'
+                  }`}
+                >
+                  มากสุด → น้อยสุด
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOperationSortBy('risk')}
+                  className={`px-2 py-1 rounded-md font-medium transition-colors whitespace-nowrap ${
+                    operationSortBy === 'risk'
+                      ? 'bg-white text-prose-800 shadow-2xs font-semibold'
+                      : 'text-slate-600 hover:text-prose-800'
+                  }`}
+                >
+                  เรียงตาม Risk
+                </button>
+              </div>
+              <MonthlyToggleButton
+                isOpen={Boolean(openMonthlyCards.operation)}
+                onToggle={() => toggleMonthlyCard('operation')}
+              />
             </div>
           </div>
 
@@ -3188,6 +3438,15 @@ export function DashboardView({
               />
             );
           })()}
+
+          {openMonthlyCards.operation && (
+            <InlineMonthlyTopicDrawer
+              topic="operation"
+              dataset={monthlyTopicsDataset}
+              activeMonth={monthFilter}
+              onSelectMonth={setMonthFilter}
+            />
+          )}
         </div>
       </div>
     </div>

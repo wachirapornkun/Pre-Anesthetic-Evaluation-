@@ -855,7 +855,7 @@ export function RegistryView({
               ทะเบียนผ่าตัดและเช็คลิสต์การเยี่ยมผู้ป่วย ({registryCounts.total} ราย)
             </h2>
             <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-              ตรวจสอบสถานะเยี่ยม Pre-op / Post-op รายเคสได้ทันที · คลิกที่ช่องเช็คลิสต์ของแต่ละรายเพื่อเปิดบันทึกข้อมูล
+              ตรวจสอบสถานะเยี่ยม Pre-op / Post-op รายเคสได้ทันที · คลิกชื่อผู้ป่วยเพื่อเข้าแก้ไขใบ Pre-op หรือคลิกช่องเช็คลิสต์ของแต่ละรายเพื่อเปิดบันทึกข้อมูล
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
@@ -1354,9 +1354,9 @@ export function RegistryView({
             </div>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="overflow-auto max-h-[72vh]">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 border-b border-slate-200 text-slate-500">
+              <thead className="sticky top-0 z-20 bg-slate-50 border-b border-slate-200 text-slate-500 shadow-[0_1px_0_0_#e2e8f0]">
                 <tr>
                   <th className="py-2.5 px-3 font-semibold whitespace-nowrap">หอผู้ป่วย / เตียง</th>
                   <th className="py-2.5 px-3 font-semibold whitespace-nowrap">HN</th>
@@ -1375,7 +1375,9 @@ export function RegistryView({
                   <th className="py-2.5 px-2.5 font-semibold whitespace-nowrap text-center">
                     Post-op
                   </th>
-                  <th className="py-2.5 px-3 font-semibold whitespace-nowrap text-right">จัดการ</th>
+                  <th className="sticky right-0 z-30 bg-slate-50 py-2.5 px-3 font-semibold whitespace-nowrap text-right shadow-[-1px_0_0_0_#e2e8f0]">
+                    จัดการ
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -1439,7 +1441,7 @@ export function RegistryView({
                     return (
                       <tr
                         key={r.id}
-                        className={`hover:bg-slate-50/90 transition-colors ${
+                        className={`group hover:bg-slate-50/90 transition-colors ${
                           isActive ? 'bg-blue-50/45' : 'bg-white'
                         }`}
                       >
@@ -1470,11 +1472,16 @@ export function RegistryView({
                           {r.hn || '—'}
                         </td>
 
-                        {/* 3. Patient Name + Age + inline flag (single line) */}
+                        {/* 3. Patient Name + Age + inline flag (single line, clickable to edit Pre-op) */}
                         <td className="py-2 px-3 whitespace-nowrap align-middle">
-                          <span className="font-semibold text-slate-900">
+                          <button
+                            type="button"
+                            onClick={() => onEdit(r)}
+                            title="คลิกชื่อผู้ป่วยเพื่อเข้าแก้ไขใบ Pre-op"
+                            className="font-semibold text-pblue-800 hover:text-blue-900 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pblue-400 rounded-sm text-left cursor-pointer transition-colors"
+                          >
                             {r.patientName || 'ยังไม่ระบุชื่อ'}
-                          </span>
+                          </button>
                           {r.age ? (
                             <span className="ml-1.5 text-[11px] text-slate-400 font-normal tabular-nums">
                               {r.age} ปี
@@ -1657,8 +1664,14 @@ export function RegistryView({
                           )}
                         </td>
 
-                        {/* 10. Compact single-line Actions */}
-                        <td className="py-2 px-3 text-right whitespace-nowrap align-middle">
+                        {/* 10. Compact single-line Actions (pinned on right for easy access) */}
+                        <td
+                          className={`sticky right-0 z-10 py-2 px-3 text-right whitespace-nowrap align-middle shadow-[-1px_0_0_0_#f1f5f9] transition-colors ${
+                            isActive
+                              ? 'bg-blue-50'
+                              : 'bg-white group-hover:bg-slate-50'
+                          }`}
+                        >
                           <div className="inline-flex items-center gap-0.5">
                             <button
                               type="button"

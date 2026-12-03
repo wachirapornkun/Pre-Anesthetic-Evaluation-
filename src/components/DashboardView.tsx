@@ -41,9 +41,15 @@ import {
   AgeBracketItem,
   AsaElectiveEmergencyChart,
   AsaSplitRow,
+  ComplicationHorizontalBarChart,
+  ComplicationPhaseComparisonChart,
   DonutChart,
   DonutSegment,
+  OperationBreakdownChart,
   OrganSystemChart,
+  OutcomeHorizontalBarChart,
+  SeverityLevelColumnChart,
+  SurgeryPostponementChart,
 } from './DashboardCharts';
 import { VisitCoverageSection } from './VisitCoverageSection';
 import {
@@ -936,6 +942,24 @@ export function DashboardView({
         .map(([level, count]) => ({ level, count }))
         .sort((a, b) => b.count - a.count || a.level.localeCompare(b.level));
 
+      const rankedCombinedComplications = Array.from(compMap.values())
+        .filter((item) => item.periCount > 0 || item.postCount > 0)
+        .map((item) => ({
+          key: item.key,
+          label: item.label,
+          fullLabel: item.fullLabel,
+          periCount: item.periCount,
+          postCount: item.postCount,
+          totalCases: item.totalCases,
+          totalEvents: item.periCount + item.postCount,
+        }))
+        .sort(
+          (a, b) =>
+            b.totalEvents - a.totalEvents ||
+            b.totalCases - a.totalCases ||
+            a.label.localeCompare(b.label, 'th'),
+        );
+
       return {
         totalEvaluated: baseFiltered.length,
         casesWithAnyComplication,
@@ -946,6 +970,7 @@ export function DashboardView({
         totalPostEvents,
         rankedPeriComplications,
         rankedPostComplications,
+        rankedCombinedComplications,
         rankedOutcomes,
         rankedSeverities,
       };
@@ -957,6 +982,7 @@ export function DashboardView({
         {
           key: SurgeryPostponementReasonKey | typeof UNSPECIFIED_REASON_KEY;
           label: string;
+          shortLabel: string;
           count: number;
           sampleDetails: string[];
         }
@@ -965,6 +991,7 @@ export function DashboardView({
         reasonMap.set(opt.key, {
           key: opt.key,
           label: opt.label,
+          shortLabel: opt.shortLabel,
           count: 0,
           sampleDetails: [],
         });
@@ -1003,6 +1030,7 @@ export function DashboardView({
         rankedReasons.push({
           key: UNSPECIFIED_REASON_KEY,
           label: 'ยังไม่ระบุเหตุผลที่เลื่อน',
+          shortLabel: 'ยังไม่ระบุเหตุผล',
           count: unspecifiedCount,
           sampleDetails: [],
         });
@@ -1181,22 +1209,6 @@ export function DashboardView({
   }
 
   const maxWard = Math.max(1, ...stats.wardList.map((item) => item.count));
-  const maxOperationCount = Math.max(1, ...stats.operationList.map((item) => item.count));
-  const maxOperationRisk = Math.max(1, ...stats.operationList.map((item) => item.maxRisk));
-  const maxPeriComplicationCount = Math.max(
-    1,
-    ...stats.postOpComplicationSummary.rankedPeriComplications.map((item) => item.count),
-  );
-  const maxPostComplicationCount = Math.max(
-    1,
-    ...stats.postOpComplicationSummary.rankedPostComplications.map((item) => item.count),
-  );
-  const visiblePeriComplications = showAllPeriComplications
-    ? stats.postOpComplicationSummary.rankedPeriComplications
-    : stats.postOpComplicationSummary.rankedPeriComplications.slice(0, 10);
-  const visiblePostComplications = showAllPostComplications
-    ? stats.postOpComplicationSummary.rankedPostComplications
-    : stats.postOpComplicationSummary.rankedPostComplications.slice(0, 10);
   const maxPlan = Math.max(1, ...Object.values(stats.planCounts));
 
   return (
@@ -1410,61 +1422,16 @@ export function DashboardView({
             </div>
           ) : (
             <>
-              <div className="divide-y divide-slate-100">
-                {(() => {
-                  const maxReason = Math.max(
-                    1,
-                    ...stats.postponementSummary.rankedReasons.map((r) => r.count),
-                  );
-                  return stats.postponementSummary.rankedReasons.map((item, idx) => {
-                    const barPct = Math.round((item.count / maxReason) * 100);
-                    const isSelected = postponementFilter === item.key;
-                    const sharePct =
-                      stats.postponementSummary.totalPostponed > 0
-                        ? Math.round((item.count / stats.postponementSummary.totalPostponed) * 100)
-                        : 0;
-                    return (
-                      <button
-                        key={item.key}
-                        type="button"
-                        onClick={() =>
-                          setPostponementFilter(isSelected ? null : item.key)
-                        }
-                        className={`w-full py-2 px-2 -mx-2 rounded-lg text-left grid grid-cols-[minmax(0,1fr)_88px_74px] items-center gap-3 text-xs transition-colors ${
-                          isSelected
-                            ? 'bg-amber-50 text-amber-950'
-                            : 'hover:bg-slate-50 text-slate-800'
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-mono text-[11px] text-slate-400 shrink-0">
-                              {idx + 1}.
-                            </span>
-                            <span className="font-medium truncate">{item.label}</span>
-                          </div>
-                          {item.sampleDetails.length > 0 && (
-                            <div className="text-[11px] text-slate-500 truncate pl-4 mt-0.5">
-                              {item.sampleDetails.join(', ')}
-                            </div>
-                          )}
-                        </div>
-                        <div className="h-2 bg-pyellow-50 rounded-full overflow-hidden">
-                          <div
-                            className={`h-full rounded-full ${
-                              isSelected ? 'bg-pyellow-600' : 'bg-pyellow-400'
-                            }`}
-                            style={{ width: `${barPct}%` }}
-                          />
-                        </div>
-                        <span className="text-right font-mono tabular-nums font-semibold text-[#243040] whitespace-nowrap">
-                          {item.count} ราย ({sharePct}%)
-                        </span>
-                      </button>
-                    );
-                  });
-                })()}
-              </div>
+              <SurgeryPostponementChart
+                reasons={stats.postponementSummary.rankedReasons}
+                totalBase={stats.postponementSummary.totalBase}
+                totalPostponed={stats.postponementSummary.totalPostponed}
+                ratePct={stats.postponementSummary.ratePct}
+                selectedReasonKey={postponementFilter}
+                onSelectReason={(key) =>
+                  setPostponementFilter(key as ActivePostponementFilter | null)
+                }
+              />
 
               <div className="border-t border-slate-100 pt-3 space-y-1.5">
                 <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600">
@@ -2100,15 +2067,15 @@ export function DashboardView({
         )}
       </div>
 
-      {/* Peri-op & Post-op Complication Summary Dashboard (Side-by-Side, Sorted Highest -> Lowest) */}
+      {/* Peri-op & Post-op Complication Visual Charts Dashboard */}
       <div className="bg-white border border-prose-200/80 rounded-xl p-5 space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-prose-100">
           <div>
             <h3 className="text-sm font-semibold text-[#243040]">
-              แดชบอร์ดสรุป Complication แยกช่วง Peri-op และ Post-op (เรียงจากมากสุด → น้อยสุด)
+              แดชบอร์ดกราฟสรุป Complication แยกช่วง Peri-op และ Post-op
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              สรุปจากแบบฟอร์ม ANE-FM-006-01 · คลิกที่หัวข้อ Complication ฝั่ง Peri-op หรือ Post-op เพื่อกรองรายชื่อผู้ป่วยที่พบเหตุการณ์นั้น
+              สรุปจากแบบฟอร์ม ANE-FM-006-01 · คลิกแท่งกราฟเพื่อกรองรายชื่อผู้ป่วยที่พบเหตุการณ์นั้นในตารางด้านล่าง
             </p>
           </div>
 
@@ -2149,295 +2116,140 @@ export function DashboardView({
           </div>
         </div>
 
-        {/* 2-Column Side-by-Side: Peri-op Complication vs Post-op Complication */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* LEFT: Complication Peri-op */}
-          <div className="flex flex-col gap-3">
-            <div className="flex flex-wrap items-baseline justify-between gap-2 pb-2 border-b border-pyellow-100">
-              <div>
-                <h4 className="text-xs font-bold text-pyellow-800">
-                  Complication — Peri-op (เรียงมากสุด → น้อยสุด)
-                </h4>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  ภาวะแทรกซ้อนระหว่างให้ยาระงับความรู้สึก / ระหว่างผ่าตัด
-                </p>
-              </div>
-              <span className="text-xs font-mono tabular-nums text-slate-600 whitespace-nowrap">
-                <strong className="text-pyellow-800">
-                  {stats.postOpComplicationSummary.casesWithPeriComplication}
-                </strong>{' '}
-                ราย · {stats.postOpComplicationSummary.totalPeriEvents} ครั้ง
-              </span>
-            </div>
-
-            {stats.postOpComplicationSummary.rankedPeriComplications.length === 0 ? (
-              <div className="py-9 px-4 text-center border border-dashed border-pyellow-200 rounded-lg bg-pyellow-50/40 space-y-1">
-                <p className="text-xs font-medium text-slate-700">
-                  ยังไม่มีรายงาน Complication ช่วง Peri-op
-                </p>
-                <p className="text-[11px] text-slate-500">
-                  ติ๊กช่อง Peri op ในหน้า Post-op Evaluation เพื่อแสดงอันดับที่นี่
-                </p>
-              </div>
-            ) : (
-              <>
-                <div className="divide-y divide-pborder/60 max-h-80 overflow-y-auto pr-1">
-                  {visiblePeriComplications.map((item, idx) => {
-                    const barPct = Math.round((item.count / maxPeriComplicationCount) * 100);
-                    const baseDenom = Math.max(1, stats.postOpComplicationSummary.totalEvaluated);
-                    const casePct = ((item.count / baseDenom) * 100).toFixed(1);
-                    const isSelected =
-                      complicationFilter?.phase === 'peri' &&
-                      complicationFilter.key === item.key;
-                    const barColor = isSelected
-                      ? 'bg-pblue-600'
-                      : idx === 0
-                      ? 'bg-pyellow-600'
-                      : idx <= 2
-                      ? 'bg-pyellow-400'
-                      : 'bg-pyellow-300';
-
-                    return (
-                      <button
-                        key={`peri-${item.key}`}
-                        type="button"
-                        onClick={() =>
-                          setComplicationFilter(
-                            isSelected ? null : { phase: 'peri', key: item.key },
-                          )
-                        }
-                        title={item.fullLabel}
-                        className={`w-full py-2.5 px-2 -mx-2 rounded-lg text-left grid grid-cols-[minmax(0,1fr)_96px_84px] items-center gap-3 text-xs transition-colors ${
-                          isSelected
-                            ? 'bg-pblue-50 text-pblue-800'
-                            : 'hover:bg-pyellow-50/60 text-slate-800'
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className={`font-mono tabular-nums text-[11px] font-semibold w-5 shrink-0 ${
-                                idx === 0
-                                  ? 'text-pyellow-800'
-                                  : idx <= 2
-                                  ? 'text-pyellow-600'
-                                  : 'text-slate-400'
-                              }`}
-                            >
-                              {idx + 1}.
-                            </span>
-                            <span className="font-medium truncate">{item.label}</span>
-                          </div>
-                          {item.sampleDetails.length > 0 && (
-                            <div className="text-[11px] text-slate-500 truncate pl-6 mt-0.5">
-                              {item.sampleDetails.join(', ')}
-                            </div>
-                          )}
-                        </div>
-                        <div className="h-2.5 bg-pyellow-50 rounded-full overflow-hidden">
-                          <div
-                            className={`h-full transition-all rounded-full ${barColor}`}
-                            style={{ width: `${barPct}%` }}
-                          />
-                        </div>
-                        <span className="text-right font-mono tabular-nums font-semibold text-[#243040] whitespace-nowrap">
-                          {item.count} ราย ({casePct}%)
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {stats.postOpComplicationSummary.rankedPeriComplications.length > 10 && (
-                  <div className="no-print pt-1 flex justify-end">
-                    <button
-                      type="button"
-                      onClick={() => setShowAllPeriComplications((prev) => !prev)}
-                      className="text-xs font-medium text-pblue-800 hover:underline"
-                    >
-                      {showAllPeriComplications
-                        ? 'แสดงเฉพาะ 10 อันดับแรก'
-                        : `ดูทั้งหมด (${stats.postOpComplicationSummary.rankedPeriComplications.length} หัวข้อ)`}
-                    </button>
+        {/* Row 1: Overall Complication Rate Donut + Peri-op vs Post-op Grouped Comparison Chart */}
+        {(() => {
+          const compSum = stats.postOpComplicationSummary;
+          const pendingOrUnmarked = Math.max(
+            0,
+            compSum.totalEvaluated - compSum.casesWithAnyComplication - compSum.noneProblemCases,
+          );
+          const complicationDonutSegments: DonutSegment[] = [
+            {
+              key: 'has_complication',
+              label: 'พบ Complication',
+              value: compSum.casesWithAnyComplication,
+              color: '#c98392',
+            },
+            {
+              key: 'none_problem',
+              label: 'None problem (ปกติ)',
+              value: compSum.noneProblemCases,
+              color: '#75c69f',
+            },
+          ];
+          if (pendingOrUnmarked > 0) {
+            complicationDonutSegments.push({
+              key: 'unmarked',
+              label: 'รอเยี่ยม / ยังไม่ระบุ',
+              value: pendingOrUnmarked,
+              color: '#d8dfe9',
+            });
+          }
+          return (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+              <div className="lg:col-span-5 bg-slate-50/50 border border-slate-200/80 rounded-xl p-4 flex flex-col justify-between gap-3">
+                <div className="flex items-baseline justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-semibold text-slate-900">
+                      สัดส่วนผู้ป่วยที่พบ Complication
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">
+                      Peri-op {compSum.casesWithPeriComplication} ราย · Post-op{' '}
+                      {compSum.casesWithPostComplication} ราย
+                    </div>
                   </div>
-                )}
-              </>
-            )}
-          </div>
-
-          {/* RIGHT: Complication Post-op */}
-          <div className="flex flex-col gap-3 lg:border-l lg:border-pborder lg:pl-6">
-            <div className="flex flex-wrap items-baseline justify-between gap-2 pb-2 border-b border-prose-100">
-              <div>
-                <h4 className="text-xs font-bold text-prose-800">
-                  Complication — Post-op (เรียงมากสุด → น้อยสุด)
-                </h4>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  ภาวะแทรกซ้อนหลังผ่าตัด / ช่วงเยี่ยมหลังให้ยาระงับความรู้สึก
-                </p>
-              </div>
-              <span className="text-xs font-mono tabular-nums text-slate-600 whitespace-nowrap">
-                <strong className="text-prose-800">
-                  {stats.postOpComplicationSummary.casesWithPostComplication}
-                </strong>{' '}
-                ราย · {stats.postOpComplicationSummary.totalPostEvents} ครั้ง
-              </span>
-            </div>
-
-            {stats.postOpComplicationSummary.rankedPostComplications.length === 0 ? (
-              <div className="py-9 px-4 text-center border border-dashed border-prose-200 rounded-lg bg-prose-50/40 space-y-1">
-                <p className="text-xs font-medium text-slate-700">
-                  ยังไม่มีรายงาน Complication ช่วง Post-op
-                </p>
-                <p className="text-[11px] text-slate-500">
-                  ติ๊กช่อง Post op ในหน้า Post-op Evaluation เพื่อแสดงอันดับที่นี่
-                </p>
-              </div>
-            ) : (
-              <>
-                <div className="divide-y divide-pborder/60 max-h-80 overflow-y-auto pr-1">
-                  {visiblePostComplications.map((item, idx) => {
-                    const barPct = Math.round((item.count / maxPostComplicationCount) * 100);
-                    const baseDenom = Math.max(1, stats.postOpComplicationSummary.totalEvaluated);
-                    const casePct = ((item.count / baseDenom) * 100).toFixed(1);
-                    const isSelected =
-                      complicationFilter?.phase === 'post' &&
-                      complicationFilter.key === item.key;
-                    const barColor = isSelected
-                      ? 'bg-pblue-600'
-                      : idx === 0
-                      ? 'bg-prose-600'
-                      : idx <= 2
-                      ? 'bg-prose-400'
-                      : 'bg-ppink-300';
-
-                    return (
-                      <button
-                        key={`post-${item.key}`}
-                        type="button"
-                        onClick={() =>
-                          setComplicationFilter(
-                            isSelected ? null : { phase: 'post', key: item.key },
-                          )
-                        }
-                        title={item.fullLabel}
-                        className={`w-full py-2.5 px-2 -mx-2 rounded-lg text-left grid grid-cols-[minmax(0,1fr)_96px_84px] items-center gap-3 text-xs transition-colors ${
-                          isSelected
-                            ? 'bg-pblue-50 text-pblue-800'
-                            : 'hover:bg-prose-50/60 text-slate-800'
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className={`font-mono tabular-nums text-[11px] font-semibold w-5 shrink-0 ${
-                                idx === 0
-                                  ? 'text-prose-800'
-                                  : idx <= 2
-                                  ? 'text-prose-600'
-                                  : 'text-slate-400'
-                              }`}
-                            >
-                              {idx + 1}.
-                            </span>
-                            <span className="font-medium truncate">{item.label}</span>
-                          </div>
-                          {item.sampleDetails.length > 0 && (
-                            <div className="text-[11px] text-slate-500 truncate pl-6 mt-0.5">
-                              {item.sampleDetails.join(', ')}
-                            </div>
-                          )}
-                        </div>
-                        <div className="h-2.5 bg-prose-50 rounded-full overflow-hidden">
-                          <div
-                            className={`h-full transition-all rounded-full ${barColor}`}
-                            style={{ width: `${barPct}%` }}
-                          />
-                        </div>
-                        <span className="text-right font-mono tabular-nums font-semibold text-[#243040] whitespace-nowrap">
-                          {item.count} ราย ({casePct}%)
-                        </span>
-                      </button>
-                    );
-                  })}
+                  <span className="text-[11px] font-mono tabular-nums text-slate-500 whitespace-nowrap">
+                    {compSum.totalEvaluated} ราย
+                  </span>
                 </div>
+                <DonutChart
+                  segments={complicationDonutSegments}
+                  total={compSum.totalEvaluated}
+                  centerLabel="เคสทั้งหมด"
+                />
+              </div>
 
-                {stats.postOpComplicationSummary.rankedPostComplications.length > 10 && (
-                  <div className="no-print pt-1 flex justify-end">
-                    <button
-                      type="button"
-                      onClick={() => setShowAllPostComplications((prev) => !prev)}
-                      className="text-xs font-medium text-blue-800 hover:underline"
-                    >
-                      {showAllPostComplications
-                        ? 'แสดงเฉพาะ 10 อันดับแรก'
-                        : `ดูทั้งหมด (${stats.postOpComplicationSummary.rankedPostComplications.length} หัวข้อ)`}
-                    </button>
-                  </div>
-                )}
-              </>
-            )}
-          </div>
+              <div className="lg:col-span-7 flex flex-col">
+                <ComplicationPhaseComparisonChart
+                  items={compSum.rankedCombinedComplications}
+                  totalEvaluated={compSum.totalEvaluated}
+                  activeFilter={complicationFilter}
+                  onSelectBar={(phase, key) => {
+                    const typedKey = key as ComplicationItemKey;
+                    const isSame =
+                      complicationFilter?.phase === phase &&
+                      complicationFilter.key === typedKey;
+                    setComplicationFilter(isSame ? null : { phase, key: typedKey });
+                  }}
+                />
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* Row 2: 2-Column Interactive Horizontal Bar Charts (Peri-op vs Post-op) */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <ComplicationHorizontalBarChart
+            title="กราฟ Complication — Peri-op (มากสุด → น้อยสุด)"
+            subtitle="ภาวะแทรกซ้อนระหว่างให้ยาระงับความรู้สึก / ระหว่างผ่าตัด"
+            caseCount={stats.postOpComplicationSummary.casesWithPeriComplication}
+            eventCount={stats.postOpComplicationSummary.totalPeriEvents}
+            totalEvaluated={stats.postOpComplicationSummary.totalEvaluated}
+            items={stats.postOpComplicationSummary.rankedPeriComplications}
+            selectedKey={complicationFilter?.phase === 'peri' ? complicationFilter.key : null}
+            onSelectKey={(key) =>
+              setComplicationFilter(
+                key ? { phase: 'peri', key: key as ComplicationItemKey } : null,
+              )
+            }
+            accentColor="#e4be5b"
+            topColor="#b78926"
+            trackBgColor="#fcf2d6"
+            hoverBgColor="#fefaf0"
+            headerTextColor="#855e14"
+            emptyTitle="ยังไม่มีรายงาน Complication ช่วง Peri-op"
+            emptySubtitle="ติ๊กช่อง Peri op ในหน้า Post-op Evaluation เพื่อแสดงกราฟที่นี่"
+            showAll={showAllPeriComplications}
+            onToggleShowAll={() => setShowAllPeriComplications((prev) => !prev)}
+          />
+
+          <ComplicationHorizontalBarChart
+            title="กราฟ Complication — Post-op (มากสุด → น้อยสุด)"
+            subtitle="ภาวะแทรกซ้อนหลังผ่าตัด / ช่วงเยี่ยมหลังให้ยาระงับความรู้สึก"
+            caseCount={stats.postOpComplicationSummary.casesWithPostComplication}
+            eventCount={stats.postOpComplicationSummary.totalPostEvents}
+            totalEvaluated={stats.postOpComplicationSummary.totalEvaluated}
+            items={stats.postOpComplicationSummary.rankedPostComplications}
+            selectedKey={complicationFilter?.phase === 'post' ? complicationFilter.key : null}
+            onSelectKey={(key) =>
+              setComplicationFilter(
+                key ? { phase: 'post', key: key as ComplicationItemKey } : null,
+              )
+            }
+            accentColor="#c98392"
+            topColor="#944b5c"
+            trackBgColor="#f4e0e4"
+            hoverBgColor="#faf1f3"
+            headerTextColor="#7f3849"
+            emptyTitle="ยังไม่มีรายงาน Complication ช่วง Post-op"
+            emptySubtitle="ติ๊กช่อง Post op ในหน้า Post-op Evaluation เพื่อแสดงกราฟที่นี่"
+            showAll={showAllPostComplications}
+            onToggleShowAll={() => setShowAllPostComplications((prev) => !prev)}
+          />
         </div>
 
-        {/* Bottom 2-Column Strip: OUT COME & Severity (A-I) */}
+        {/* Row 3: OUT COME Horizontal Bar Chart & Severity (A-I) Column Chart */}
         <div className="pt-4 border-t border-slate-200 grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Outcomes ranked highest -> lowest */}
-          <div className="space-y-1.5">
-            <div className="text-xs font-semibold text-slate-800">
-              สรุป OUT COME (เรียงมากสุด → น้อยสุด)
-            </div>
-            {stats.postOpComplicationSummary.rankedOutcomes.length === 0 ? (
-              <div className="text-xs text-slate-500">ยังไม่มีข้อมูล OUT COME ที่บันทึก</div>
-            ) : (
-              <div className="divide-y divide-slate-100">
-                {stats.postOpComplicationSummary.rankedOutcomes.map((o) => (
-                  <div
-                    key={o.key}
-                    className="py-1.5 flex items-center justify-between gap-2 text-xs"
-                  >
-                    <span className="text-slate-700 truncate">{o.label}</span>
-                    <span className="font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
-                      {o.count} ราย
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          <OutcomeHorizontalBarChart
+            outcomes={stats.postOpComplicationSummary.rankedOutcomes}
+            totalEvaluated={stats.postOpComplicationSummary.totalEvaluated}
+          />
 
-          {/* Severity A-I ranked highest -> lowest */}
-          <div className="space-y-1.5 lg:border-l lg:border-slate-200 lg:pl-6">
-            <div className="text-xs font-semibold text-slate-800">
-              ระดับความรุนแรง (A–I · เรียงมากสุด → น้อยสุด)
-            </div>
-            {stats.postOpComplicationSummary.rankedSeverities.length === 0 ? (
-              <div className="text-xs text-slate-500">ยังไม่มีการระบุระดับความรุนแรง</div>
-            ) : (
-              <div className="divide-y divide-slate-100">
-                {stats.postOpComplicationSummary.rankedSeverities.map((s) => (
-                  <div
-                    key={s.level}
-                    className="py-1.5 flex items-center justify-between gap-2 text-xs"
-                  >
-                    <span
-                      className={`font-semibold ${
-                        ['G', 'H', 'I'].includes(s.level)
-                          ? 'text-red-700'
-                          : ['E', 'F'].includes(s.level)
-                          ? 'text-amber-700'
-                          : 'text-slate-700'
-                      }`}
-                    >
-                      ระดับ {s.level}
-                    </span>
-                    <span className="font-mono tabular-nums font-semibold text-slate-900">
-                      {s.count} ราย
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
+          <div className="lg:border-l lg:border-slate-200 lg:pl-6">
+            <SeverityLevelColumnChart
+              severities={stats.postOpComplicationSummary.rankedSeverities}
+              allLevels={POST_OP_SEVERITY_LEVELS}
+            />
           </div>
         </div>
       </div>
@@ -2565,11 +2377,13 @@ export function DashboardView({
 
           {(() => {
             const q = operationSearch.trim().toLowerCase();
+            const rankedOps = stats.operationList.map((item, idx) => ({
+              ...item,
+              rank: idx + 1,
+            }));
             const matchedOps = q
-              ? stats.operationList.filter((item) => item.label.toLowerCase().includes(q))
-              : stats.operationList;
-            const visibleOps =
-              showAllOperations || Boolean(q) ? matchedOps : matchedOps.slice(0, 12);
+              ? rankedOps.filter((item) => item.label.toLowerCase().includes(q))
+              : rankedOps;
 
             if (matchedOps.length === 0) {
               return (
@@ -2580,89 +2394,16 @@ export function DashboardView({
             }
 
             return (
-              <>
-                <div className="divide-y divide-pborder/60 max-h-80 overflow-y-auto pr-1">
-                  {visibleOps.map((item) => {
-                    const rankIndex = stats.operationList.findIndex((o) => o.key === item.key);
-                    const barPct =
-                      operationSortBy === 'risk'
-                        ? Math.round((item.maxRisk / maxOperationRisk) * 100)
-                        : Math.round((item.count / maxOperationCount) * 100);
-                    const sharePct =
-                      stats.total > 0 ? Math.round((item.count / stats.total) * 100) : 0;
-                    const isSelected = operationFilter === item.key;
-                    const riskBarColor =
-                      item.maxRisk >= 75
-                        ? 'bg-prose-400'
-                        : item.maxRisk >= 50
-                        ? 'bg-pyellow-400'
-                        : 'bg-pblue-400';
-
-                    const metaParts: string[] = [];
-                    if (item.emergencyCount > 0) metaParts.push(`E: ${item.emergencyCount}`);
-                    if (item.highAsaCount > 0) metaParts.push(`ASA III–VI: ${item.highAsaCount}`);
-                    if (item.airwayCount > 0) metaParts.push(`Airway: ${item.airwayCount}`);
-                    if (item.complicationCount > 0)
-                      metaParts.push(`Comp: ${item.complicationCount}`);
-
-                    return (
-                      <button
-                        key={item.key}
-                        type="button"
-                        onClick={() => setOperationFilter(isSelected ? 'ALL' : item.key)}
-                        title={item.label}
-                        className={`w-full py-2.5 px-2 -mx-2 rounded-lg text-left grid grid-cols-[minmax(0,1fr)_80px_82px] items-center gap-3 text-xs transition-colors ${
-                          isSelected
-                            ? 'bg-pblue-50 text-pblue-800'
-                            : 'hover:bg-pblue-50/45 text-slate-800'
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-mono text-[11px] text-slate-400 shrink-0 w-5">
-                              {rankIndex + 1}.
-                            </span>
-                            <span className="font-medium truncate">{item.label}</span>
-                          </div>
-                          {metaParts.length > 0 && (
-                            <div className="text-[11px] text-slate-500 truncate pl-6 mt-0.5">
-                              {metaParts.join(' · ')}
-                            </div>
-                          )}
-                        </div>
-                        <div className="h-2 bg-pblue-50 rounded-full overflow-hidden">
-                          <div
-                            className={`h-full rounded-full ${
-                              isSelected
-                                ? 'bg-pblue-600'
-                                : operationSortBy === 'risk'
-                                ? riskBarColor
-                                : 'bg-pblue-400'
-                            }`}
-                            style={{ width: `${barPct}%` }}
-                          />
-                        </div>
-                        <span className="text-right font-mono tabular-nums font-semibold text-[#243040] whitespace-nowrap">
-                          {item.count} ราย ({sharePct}%)
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-                {!q && matchedOps.length > 12 && (
-                  <div className="no-print pt-1 flex justify-end">
-                    <button
-                      type="button"
-                      onClick={() => setShowAllOperations((prev) => !prev)}
-                      className="text-xs font-medium text-pblue-800 hover:underline"
-                    >
-                      {showAllOperations
-                        ? 'ย่อรายการ (แสดง 12 อันดับแรก)'
-                        : `แสดงทั้งหมด (${matchedOps.length} หัตถการ)`}
-                    </button>
-                  </div>
-                )}
-              </>
+              <OperationBreakdownChart
+                items={matchedOps}
+                totalPatients={stats.total}
+                sortBy={operationSortBy}
+                selectedKey={operationFilter}
+                onSelectOperation={setOperationFilter}
+                showAll={showAllOperations}
+                onToggleShowAll={() => setShowAllOperations((prev) => !prev)}
+                isFilteredBySearch={Boolean(q)}
+              />
             );
           })()}
         </div>

@@ -1577,13 +1577,15 @@ export function VisitCoverageSection({
                                         className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-semibold transition-colors whitespace-nowrap ${
                                           c.postVisited
                                             ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
-                                            : c.postOpExclusionReason === 'postponed'
-                                              ? 'bg-amber-50/70 text-amber-800 border-amber-200 hover:bg-amber-100'
-                                              : c.postOpExclusionReason === 'not_operated'
-                                                ? 'bg-rose-50/70 text-rose-800 border-rose-200 hover:bg-rose-100'
-                                                : c.postOpExclusionReason === 'future_operation'
-                                                  ? 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                                                  : 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
+                                            : c.postOpExclusionReason === 'cancelled'
+                                              ? 'bg-rose-50/80 text-rose-800 border-rose-200 hover:bg-rose-100'
+                                              : c.postOpExclusionReason === 'postponed'
+                                                ? 'bg-amber-50/70 text-amber-800 border-amber-200 hover:bg-amber-100'
+                                                : c.postOpExclusionReason === 'not_operated'
+                                                  ? 'bg-rose-50/70 text-rose-800 border-rose-200 hover:bg-rose-100'
+                                                  : c.postOpExclusionReason === 'future_operation'
+                                                    ? 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                                                    : 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
                                         }`}
                                         title="คลิกเพื่อเปิดหน้า Post-op ของผู้ป่วยรายนี้"
                                       >
@@ -1601,13 +1603,15 @@ export function VisitCoverageSection({
                                         Post-op:{' '}
                                         {c.postVisited
                                           ? 'เยี่ยมแล้ว'
-                                          : c.postOpExclusionReason === 'postponed'
-                                            ? 'เลื่อนผ่าตัด (ไม่นับ)'
-                                            : c.postOpExclusionReason === 'not_operated'
-                                              ? 'ไม่ได้ผ่าตัด (ไม่นับ)'
-                                              : c.postOpExclusionReason === 'future_operation'
-                                                ? 'รอผ่าตัด (ไม่นับ)'
-                                                : 'รอเยี่ยม'}
+                                          : c.postOpExclusionReason === 'cancelled'
+                                            ? 'ยกเลิกผ่าตัด (ไม่นับ)'
+                                            : c.postOpExclusionReason === 'postponed'
+                                              ? 'เลื่อนผ่าตัด (ไม่นับ)'
+                                              : c.postOpExclusionReason === 'not_operated'
+                                                ? 'ไม่ได้ผ่าตัด (ไม่นับ)'
+                                                : c.postOpExclusionReason === 'future_operation'
+                                                  ? 'รอผ่าตัด (ไม่นับ)'
+                                                  : 'รอเยี่ยม'}
                                       </button>
                                     </div>
                                   </div>

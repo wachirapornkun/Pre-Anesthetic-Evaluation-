@@ -1,4 +1,10 @@
 import React, { useMemo, useState } from 'react';
+import {
+  ANESTHESIA_DURATION_BRACKETS,
+  AnesthesiaDurationBracketKey,
+  AnesthesiaDurationDetailGroupKey,
+  formatAnesthesiaDuration,
+} from '../types/evaluation';
 import { OrganSystemBucket, OrganSystemKey } from '../utils/organSystemClassifier';
 
 export interface DonutSegment {
@@ -2810,6 +2816,347 @@ export function SurgeryPostponementChart({
   );
 }
 
+export interface CancellationReasonBarItem {
+  key: string;
+  label: string;
+  shortLabel: string;
+  count: number;
+  sampleDetails: string[];
+}
+
+interface SurgeryCancellationChartProps {
+  reasons: CancellationReasonBarItem[];
+  totalCancelled: number;
+  selectedReasonKey: string | null;
+  onSelectReason: (key: string | null) => void;
+}
+
+const CANCELLATION_PALETTE = [
+  '#e11d48',
+  '#c98392',
+  '#fb7185',
+  '#e898ba',
+  '#be123c',
+  '#fda4af',
+  '#94a3b8',
+];
+
+export function SurgeryCancellationChart({
+  reasons,
+  totalCancelled,
+  selectedReasonKey,
+  onSelectReason,
+}: SurgeryCancellationChartProps) {
+  const [chartMode, setChartMode] = useState<'bar' | 'donut'>('bar');
+  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+
+  const totalMentions = useMemo(
+    () => reasons.reduce((sum, item) => sum + item.count, 0),
+    [reasons],
+  );
+
+  const donutSegments: DonutSegment[] = useMemo(
+    () =>
+      reasons.map((item, idx) => ({
+        key: item.key,
+        label: item.shortLabel || item.label,
+        subtext:
+          item.shortLabel && item.shortLabel !== item.label ? item.label : undefined,
+        value: item.count,
+        color:
+          item.key === 'UNSPECIFIED'
+            ? '#cbd5e1'
+            : CANCELLATION_PALETTE[idx % CANCELLATION_PALETTE.length],
+      })),
+    [reasons],
+  );
+
+  const rawMax = Math.max(1, ...reasons.map((r) => r.count));
+  const { max: xMax, ticks: xTicks } = getIntegerChartAxis(rawMax);
+  const denom = Math.max(1, totalCancelled);
+
+  const svgW = 540;
+  const padLeft = 176;
+  const padRight = 92;
+  const padTop = 10;
+  const padBottom = 26;
+  const rowHeight = 31;
+  const barHeight = 16;
+  const plotW = svgW - padLeft - padRight;
+  const plotH = Math.max(1, reasons.length) * rowHeight;
+  const svgH = padTop + plotH + padBottom;
+  const baseBottomY = padTop + plotH;
+
+  const xForVal = (val: number) => padLeft + (val / xMax) * plotW;
+
+  const activeItem =
+    (hoveredKey ? reasons.find((r) => r.key === hoveredKey) : null) ??
+    (selectedReasonKey ? reasons.find((r) => r.key === selectedReasonKey) : null) ??
+    null;
+
+  const detailItems = reasons.filter((it) => it.sampleDetails.length > 0);
+
+  return (
+    <div className="space-y-3">
+      {/* Hover readout & mode toggle */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="text-[11px] text-slate-500 min-w-0 truncate">
+          {activeItem ? (
+            <span className="font-mono tabular-nums text-slate-700">
+              <strong className="font-sans text-slate-900">{activeItem.label}</strong>:{' '}
+              <strong className="text-rose-800">{activeItem.count} ราย</strong> (
+              {Math.round((activeItem.count / denom) * 100)}%)
+            </span>
+          ) : (
+            <span>
+              ยกเลิกผ่าตัดรวม{' '}
+              <strong className="font-mono tabular-nums text-rose-800">
+                {totalCancelled}
+              </strong>{' '}
+              ราย · คลิกแท่งกราฟเพื่อกรองรายชื่อ
+            </span>
+          )}
+        </div>
+
+        <div className="no-print inline-flex items-center gap-0.5 p-0.5 bg-slate-100 rounded-lg shrink-0">
+          <button
+            type="button"
+            onClick={() => setChartMode('bar')}
+            className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              chartMode === 'bar'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            กราฟแท่ง
+          </button>
+          <button
+            type="button"
+            onClick={() => setChartMode('donut')}
+            className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              chartMode === 'donut'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            โดนัทสัดส่วน
+          </button>
+        </div>
+      </div>
+
+      {chartMode === 'donut' ? (
+        <DonutChart
+          segments={donutSegments}
+          total={totalMentions}
+          centerLabel={
+            totalMentions === totalCancelled ? 'เคสยกเลิกผ่าตัด' : 'เหตุผลรวม (ครั้ง)'
+          }
+        />
+      ) : (
+        <div className="space-y-2.5">
+          {/* 100% Stacked Proportion Strip */}
+          {totalMentions > 0 && (
+            <div
+              className="h-2.5 w-full rounded-full bg-rose-50 overflow-hidden flex gap-0.5"
+              aria-label="แถบสัดส่วนเหตุผลการยกเลิกผ่าตัด"
+            >
+              {reasons.map((item, idx) => {
+                const pct = (item.count / totalMentions) * 100;
+                const isSelected = selectedReasonKey === item.key;
+                const isHovered = hoveredKey === item.key;
+                const isDimmed =
+                  (selectedReasonKey !== null && !isSelected && !isHovered) ||
+                  (hoveredKey !== null && !isHovered && !isSelected);
+                const color = isSelected
+                  ? '#4a89b8'
+                  : item.key === 'UNSPECIFIED'
+                  ? '#cbd5e1'
+                  : CANCELLATION_PALETTE[idx % CANCELLATION_PALETTE.length];
+
+                return (
+                  <button
+                    key={`sc-prop-${item.key}`}
+                    type="button"
+                    title={`${item.label}: ${item.count} ราย (${Math.round((item.count / denom) * 100)}%)`}
+                    onMouseEnter={() => setHoveredKey(item.key)}
+                    onMouseLeave={() => setHoveredKey(null)}
+                    onClick={() => onSelectReason(isSelected ? null : item.key)}
+                    className="h-full transition-opacity duration-150 cursor-pointer first:rounded-l-full last:rounded-r-full"
+                    style={{
+                      width: `${pct}%`,
+                      backgroundColor: color,
+                      opacity: isDimmed ? 0.4 : 1,
+                    }}
+                    aria-label={`${item.shortLabel || item.label} ${item.count} ราย`}
+                  />
+                );
+              })}
+            </div>
+          )}
+
+          {/* SVG Horizontal Bar Chart */}
+          <div className="overflow-x-auto">
+            <svg
+              viewBox={`0 0 ${svgW} ${svgH}`}
+              className="w-full h-auto min-w-[380px] select-none"
+              role="img"
+              aria-label="กราฟสรุปเหตุผลการยกเลิกผ่าตัด"
+            >
+              {xTicks.map((tick, idx) => {
+                const x = xForVal(tick);
+                const isZero = idx === 0;
+                return (
+                  <g key={`sc-tick-${tick}`}>
+                    <line
+                      x1={x}
+                      y1={padTop}
+                      x2={x}
+                      y2={baseBottomY}
+                      stroke={isZero ? '#cbd5e1' : '#e2e8f0'}
+                      strokeWidth={isZero ? 1.2 : 1}
+                      strokeDasharray={isZero ? undefined : '3 3'}
+                    />
+                    <text
+                      x={x}
+                      y={baseBottomY + 16}
+                      textAnchor="middle"
+                      fontSize={10}
+                      fill="#64748b"
+                      fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                    >
+                      {tick}
+                    </text>
+                  </g>
+                );
+              })}
+
+              {reasons.map((item, idx) => {
+                const rowY = padTop + idx * rowHeight;
+                const barY = rowY + (rowHeight - barHeight) / 2;
+                const barW = Math.max(4, (item.count / xMax) * plotW);
+                const sharePct = Math.round((item.count / denom) * 100);
+                const isSelected = selectedReasonKey === item.key;
+                const isHovered = hoveredKey === item.key;
+                const isDimmed =
+                  (selectedReasonKey !== null && !isSelected && !isHovered) ||
+                  (hoveredKey !== null && !isHovered && !isSelected);
+                const barColor = isSelected
+                  ? '#4a89b8'
+                  : item.key === 'UNSPECIFIED'
+                  ? '#94a3b8'
+                  : idx === 0
+                  ? '#e11d48'
+                  : '#fb7185';
+                const displayLabel = item.shortLabel || item.label;
+
+                return (
+                  <g
+                    key={item.key}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`${item.label} ${item.count} ราย (${sharePct}%)`}
+                    className="cursor-pointer focus:outline-none"
+                    onMouseEnter={() => setHoveredKey(item.key)}
+                    onMouseLeave={() => setHoveredKey(null)}
+                    onClick={() => onSelectReason(isSelected ? null : item.key)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onSelectReason(isSelected ? null : item.key);
+                      }
+                    }}
+                  >
+                    <title>
+                      {item.sampleDetails.length > 0
+                        ? `${item.label}: ${item.count} ราย (${sharePct}%) · ${item.sampleDetails.join(', ')}`
+                        : `${item.label}: ${item.count} ราย (${sharePct}%)`}
+                    </title>
+
+                    <rect
+                      x={2}
+                      y={rowY + 2}
+                      width={svgW - 4}
+                      height={rowHeight - 4}
+                      rx={6}
+                      fill={isSelected ? '#f0f7fd' : isHovered ? '#fff1f2' : 'transparent'}
+                      stroke={isSelected ? '#9bcbf0' : 'transparent'}
+                      strokeWidth={1}
+                    />
+
+                    <text
+                      x={8}
+                      y={rowY + rowHeight / 2 + 4}
+                      fontSize={10.5}
+                      fontWeight={700}
+                      fill={idx === 0 ? '#be123c' : '#94a3b8'}
+                      fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                    >
+                      {idx + 1}.
+                    </text>
+                    <text
+                      x={27}
+                      y={rowY + rowHeight / 2 + 4}
+                      fontSize={11}
+                      fontWeight={isSelected || idx === 0 ? 600 : 500}
+                      fill={isSelected ? '#255b87' : '#1e293b'}
+                    >
+                      {truncateChartLabel(displayLabel, 22)}
+                    </text>
+
+                    <rect
+                      x={padLeft}
+                      y={barY}
+                      width={plotW}
+                      height={barHeight}
+                      rx={4}
+                      fill="#ffe4e6"
+                      opacity={0.7}
+                    />
+                    <rect
+                      x={padLeft}
+                      y={barY}
+                      width={barW}
+                      height={barHeight}
+                      rx={4}
+                      fill={barColor}
+                      opacity={isDimmed ? 0.42 : 1}
+                    />
+
+                    <text
+                      x={padLeft + barW + 7}
+                      y={rowY + rowHeight / 2 + 4}
+                      fontSize={10.5}
+                      fontWeight={700}
+                      fill={isSelected ? '#255b87' : '#881337'}
+                      fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                      opacity={isDimmed ? 0.55 : 1}
+                    >
+                      {item.count} ราย ({sharePct}%)
+                    </text>
+                  </g>
+                );
+              })}
+            </svg>
+          </div>
+
+          {detailItems.length > 0 && (
+            <div className="pt-1.5 border-t border-slate-100 space-y-0.5 text-[11px] text-slate-600">
+              {detailItems.map((it) => (
+                <div key={`sc-detail-${it.key}`} className="truncate">
+                  <span className="font-semibold text-slate-700">
+                    {it.shortLabel || it.label}:
+                  </span>{' '}
+                  {it.sampleDetails.join(', ')}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export interface OperationChartItem {
   key: string;
   label: string;
@@ -3278,5 +3625,1635 @@ export function OperationBreakdownChart({
     </div>
   );
 }
+
+export interface AnesthesiaDurationBracketStat {
+  key: AnesthesiaDurationBracketKey;
+  label: string;
+  shortLabel: string;
+  rangeHint: string;
+  color: string;
+  count: number;
+  avgMinutes: number | null;
+}
+
+export interface AnesthesiaDurationGroupStat {
+  key: AnesthesiaDurationDetailGroupKey;
+  label: string;
+  shortLabel: string;
+  subtitle: string;
+  accentColor: string;
+  badgeClass: string;
+  totalGroupCases: number;
+  timedCases: number;
+  avgMinutes: number | null;
+  minMinutes: number | null;
+  maxMinutes: number | null;
+  brackets: AnesthesiaDurationBracketStat[];
+}
+
+interface AnesthesiaDurationBreakdownChartProps {
+  groups: AnesthesiaDurationGroupStat[];
+  overallTimedCases: number;
+  overallAvgMinutes: number | null;
+  totalCases: number;
+}
+
+export function AnesthesiaDurationBreakdownChart({
+  groups,
+  overallTimedCases,
+  overallAvgMinutes,
+  totalCases,
+}: AnesthesiaDurationBreakdownChartProps) {
+  const [chartMode, setChartMode] = useState<'grouped' | 'stacked' | 'average'>('grouped');
+  const [hoveredGroup, setHoveredGroup] = useState<AnesthesiaDurationDetailGroupKey | null>(null);
+  const [hoveredBracket, setHoveredBracket] = useState<AnesthesiaDurationBracketKey | null>(null);
+
+  const visibleGroups = groups;
+
+  const scopeSummary = useMemo(() => {
+    let totalGroupCases = 0;
+    let timedCases = 0;
+    let weightedMinutes = 0;
+    const bracketTotals: Record<AnesthesiaDurationBracketKey, number> = {
+      lt_1_5: 0,
+      '1_5_to_2_5': 0,
+      '2_5_to_3_5': 0,
+      gt_3_5: 0,
+    };
+
+    visibleGroups.forEach((grp) => {
+      totalGroupCases += grp.totalGroupCases;
+      timedCases += grp.timedCases;
+      if (grp.avgMinutes !== null && grp.timedCases > 0) {
+        weightedMinutes += grp.avgMinutes * grp.timedCases;
+      }
+      grp.brackets.forEach((br) => {
+        bracketTotals[br.key] += br.count;
+      });
+    });
+
+    return {
+      totalGroupCases,
+      timedCases,
+      avgMinutes: timedCases > 0 ? Math.round(weightedMinutes / timedCases) : null,
+      bracketTotals,
+    };
+  }, [visibleGroups]);
+
+  const activeGroupObj = hoveredGroup
+    ? visibleGroups.find((g) => g.key === hoveredGroup) ?? null
+    : null;
+
+  const activeBracketDef = hoveredBracket
+    ? ANESTHESIA_DURATION_BRACKETS.find((b) => b.key === hoveredBracket) ?? null
+    : null;
+
+  // Compute Y-axis scale according to chartMode
+  const rawMaxCount = Math.max(
+    1,
+    ...(chartMode === 'stacked'
+      ? visibleGroups.map((g) => g.timedCases)
+      : visibleGroups.flatMap((g) => g.brackets.map((b) => b.count))),
+  );
+  const { max: countYMax, ticks: countYTicks } = getIntegerChartAxis(rawMaxCount);
+
+  const rawMaxAvg = Math.max(
+    60,
+    ...visibleGroups.map((g) => g.avgMinutes ?? 0),
+  );
+  const avgYMax = Math.max(60, Math.ceil(rawMaxAvg / 60) * 60);
+  const avgYTicks = useMemo(() => {
+    const step = avgYMax <= 180 ? 30 : 60;
+    const list: number[] = [];
+    for (let v = 0; v <= avgYMax; v += step) {
+      list.push(v);
+    }
+    if (list[list.length - 1] !== avgYMax) list.push(avgYMax);
+    return list;
+  }, [avgYMax]);
+
+  // SVG layout
+  const svgW = 680;
+  const svgH = 264;
+  const padLeft = 48;
+  const padRight = 18;
+  const padTop = 34;
+  const padBottom = 58;
+  const plotW = svgW - padLeft - padRight;
+  const plotH = svgH - padTop - padBottom;
+  const baseY = padTop + plotH;
+  const slotW = plotW / Math.max(1, visibleGroups.length);
+
+  const yForCount = (val: number) =>
+    padTop + plotH * (1 - Math.max(0, val) / countYMax);
+  const yForMinutes = (min: number) =>
+    padTop + plotH * (1 - Math.max(0, min) / avgYMax);
+
+  return (
+    <div className="space-y-4">
+      {/* Controls & Bracket Legend Row */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        {/* Chart Mode Switcher */}
+        <div className="no-print flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center gap-0.5 p-0.5 bg-slate-100 rounded-lg">
+            <button
+              type="button"
+              onClick={() => setChartMode('grouped')}
+              className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                chartMode === 'grouped'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              แยกช่วงเวลา
+            </button>
+            <button
+              type="button"
+              onClick={() => setChartMode('stacked')}
+              className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                chartMode === 'stacked'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              แท่งซ้อนรวม
+            </button>
+            <button
+              type="button"
+              onClick={() => setChartMode('average')}
+              className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                chartMode === 'average'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              เวลาเฉลี่ย
+            </button>
+          </div>
+        </div>
+
+        {/* Duration Bracket Legend (or Average Note) */}
+        {chartMode !== 'average' ? (
+          <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+            {ANESTHESIA_DURATION_BRACKETS.map((br) => {
+              const isHighlighted = hoveredBracket === br.key;
+              return (
+                <button
+                  key={br.key}
+                  type="button"
+                  onMouseEnter={() => setHoveredBracket(br.key)}
+                  onMouseLeave={() => setHoveredBracket(null)}
+                  className={`inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 transition-colors ${
+                    isHighlighted ? 'bg-slate-100 text-slate-900 font-semibold' : ''
+                  }`}
+                >
+                  <span
+                    className="w-2.5 h-2.5 rounded-xs shrink-0"
+                    style={{ backgroundColor: br.color }}
+                  />
+                  <span>{br.shortLabel}</span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="text-xs text-slate-500">
+            เปรียบเทียบเวลาการระงับความรู้สึกเฉลี่ย (ชม. / นาที) และช่วงเวลาต่ำสุด–สูงสุด
+          </div>
+        )}
+      </div>
+
+      {/* Scope Summary & Hover Readout Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-slate-50/70 border border-slate-200/80 rounded-lg px-3 py-2">
+        <div className="flex flex-wrap items-center gap-3 font-mono tabular-nums text-slate-700">
+          <span>
+            เคสทั้ง 4 กลุ่ม:{' '}
+            <strong className="text-slate-900">{scopeSummary.totalGroupCases}</strong> ราย
+          </span>
+          <span className="text-slate-300" aria-hidden="true">·</span>
+          <span>
+            บันทึกเวลาแล้ว:{' '}
+            <strong className="text-slate-900">{scopeSummary.timedCases}</strong> ราย
+            {overallTimedCases > scopeSummary.timedCases && (
+              <span className="font-sans text-slate-500 ml-1">
+                (จากทั้งหมดที่บันทึกเวลา {overallTimedCases}/{totalCases} ราย)
+              </span>
+            )}
+          </span>
+          {scopeSummary.avgMinutes !== null && (
+            <>
+              <span className="text-slate-300" aria-hidden="true">·</span>
+              <span>
+                เฉลี่ยรวม:{' '}
+                <strong className="text-pblue-800">
+                  {formatAnesthesiaDuration(scopeSummary.avgMinutes)}
+                </strong>{' '}
+                <span className="text-slate-500">({scopeSummary.avgMinutes} นาที)</span>
+              </span>
+            </>
+          )}
+        </div>
+
+        <div className="text-[11px] text-slate-600 font-mono tabular-nums">
+          {activeGroupObj ? (
+            <span>
+              <strong className="font-sans text-slate-900">{activeGroupObj.label}:</strong>{' '}
+              {activeGroupObj.timedCases}/{activeGroupObj.totalGroupCases} ราย
+              {activeGroupObj.avgMinutes !== null && (
+                <>
+                  {' · '}เฉลี่ย{' '}
+                  <strong className="text-pblue-800">
+                    {formatAnesthesiaDuration(activeGroupObj.avgMinutes)}
+                  </strong>
+                </>
+              )}
+            </span>
+          ) : activeBracketDef ? (
+            <span>
+              <strong className="font-sans text-slate-900">{activeBracketDef.label}</strong> (
+              {activeBracketDef.rangeHint}):{' '}
+              <strong className="text-slate-900">
+                {scopeSummary.bracketTotals[activeBracketDef.key]} ราย
+              </strong>
+            </span>
+          ) : (
+            <span className="font-sans text-slate-500">
+              วางเมาส์บนแท่งกราฟหรือตารางเพื่อดูรายละเอียด
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Main Interactive SVG Chart */}
+      <div className="overflow-x-auto pb-1">
+        <svg
+          viewBox={`0 0 ${svgW} ${svgH}`}
+          className="w-full h-auto min-w-[520px] max-h-[285px] select-none"
+          role="img"
+          aria-label="กราฟจำนวนรายและเวลาเฉลี่ยแยกตามเทคนิคระงับความรู้สึกและช่วงเวลา"
+        >
+          {chartMode !== 'average' ? (
+            <>
+              {/* Y-Axis Gridlines (Case Count) */}
+              {countYTicks.map((tick, idx) => {
+                const y = yForCount(tick);
+                const isZero = idx === 0;
+                return (
+                  <g key={`dur-cnt-y-${tick}`}>
+                    <line
+                      x1={padLeft}
+                      y1={y}
+                      x2={padLeft + plotW}
+                      y2={y}
+                      stroke={isZero ? '#cbd5e1' : '#e2e8f0'}
+                      strokeWidth={isZero ? 1.2 : 1}
+                      strokeDasharray={isZero ? undefined : '3 3'}
+                    />
+                    <text
+                      x={padLeft - 8}
+                      y={y + 3.5}
+                      textAnchor="end"
+                      fontSize={10}
+                      fill="#64748b"
+                      fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                    >
+                      {tick}
+                    </text>
+                  </g>
+                );
+              })}
+
+              {/* Y-Axis Unit Label */}
+              <text
+                x={padLeft - 8}
+                y={padTop - 16}
+                textAnchor="end"
+                fontSize={9.5}
+                fill="#64748b"
+              >
+                ราย
+              </text>
+
+              {visibleGroups.map((grp, gIdx) => {
+                const slotLeft = padLeft + gIdx * slotW;
+                const cx = slotLeft + slotW / 2;
+                const isGroupHovered = hoveredGroup === grp.key;
+                const isGroupDimmed = hoveredGroup !== null && !isGroupHovered;
+
+                if (chartMode === 'grouped') {
+                  const innerPad = Math.min(24, slotW * 0.14);
+                  const usableW = Math.max(64, slotW - innerPad * 2);
+                  const gap = 5;
+                  const barW = Math.min(
+                    24,
+                    Math.max(12, Math.floor((usableW - gap * 3) / 4)),
+                  );
+                  const totalBarsW = barW * 4 + gap * 3;
+                  const startX = cx - totalBarsW / 2;
+
+                  return (
+                    <g
+                      key={`grp-grouped-${grp.key}`}
+                      className="cursor-pointer"
+                      onMouseEnter={() => setHoveredGroup(grp.key)}
+                      onMouseLeave={() => setHoveredGroup(null)}
+                    >
+                      <rect
+                        x={slotLeft + 4}
+                        y={padTop - 10}
+                        width={slotW - 8}
+                        height={plotH + 62}
+                        rx={8}
+                        fill={isGroupHovered ? '#f8fafc' : 'transparent'}
+                        stroke={isGroupHovered ? '#e2e8f0' : 'transparent'}
+                        strokeWidth={1}
+                      />
+
+                      {grp.brackets.map((br, bIdx) => {
+                        const bx = startX + bIdx * (barW + gap);
+                        const barTop = yForCount(br.count);
+                        const barH = br.count > 0 ? Math.max(4, baseY - barTop) : 0;
+                        const isBracketHovered = hoveredBracket === br.key;
+                        const isDimmed =
+                          isGroupDimmed ||
+                          (hoveredBracket !== null && !isBracketHovered);
+
+                        return (
+                          <g
+                            key={`${grp.key}-${br.key}`}
+                            onMouseEnter={() => {
+                              setHoveredGroup(grp.key);
+                              setHoveredBracket(br.key);
+                            }}
+                            onMouseLeave={() => setHoveredBracket(null)}
+                          >
+                            <title>
+                              {`${grp.label} · ${br.label}: ${br.count} ราย${
+                                br.avgMinutes !== null
+                                  ? ` (เฉลี่ย ${formatAnesthesiaDuration(br.avgMinutes)})`
+                                  : ''
+                              }`}
+                            </title>
+                            <rect
+                              x={bx}
+                              y={barH > 0 ? baseY - barH : baseY - 2}
+                              width={barW}
+                              height={barH > 0 ? barH : 2}
+                              rx={3.5}
+                              fill={barH > 0 ? br.color : '#e2e8f0'}
+                              opacity={isDimmed ? 0.35 : 1}
+                            />
+                            {br.count > 0 && (
+                              <text
+                                x={bx + barW / 2}
+                                y={Math.max(12, baseY - barH - 5)}
+                                textAnchor="middle"
+                                fontSize={10}
+                                fontWeight={700}
+                                fill="#1e293b"
+                                fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                                opacity={isDimmed ? 0.45 : 1}
+                              >
+                                {br.count}
+                              </text>
+                            )}
+                          </g>
+                        );
+                      })}
+
+                      {/* Group X-Axis Label & Avg Duration */}
+                      <text
+                        x={cx}
+                        y={baseY + 18}
+                        textAnchor="middle"
+                        fontSize={11.5}
+                        fontWeight={700}
+                        fill="#1e293b"
+                      >
+                        {grp.label}
+                      </text>
+                      <text
+                        x={cx}
+                        y={baseY + 34}
+                        textAnchor="middle"
+                        fontSize={9.5}
+                        fill={grp.avgMinutes !== null ? '#255b87' : '#94a3b8'}
+                        fontWeight={grp.avgMinutes !== null ? 600 : 400}
+                        fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                      >
+                        {grp.avgMinutes !== null
+                          ? `เฉลี่ย ${formatAnesthesiaDuration(grp.avgMinutes)}`
+                          : 'ยังไม่บันทึกเวลา'}
+                      </text>
+                    </g>
+                  );
+                }
+
+                // Stacked mode
+                const barW = Math.min(54, Math.max(32, slotW * 0.42));
+                const bx = cx - barW / 2;
+                let cumulativeCount = 0;
+
+                return (
+                  <g
+                    key={`grp-stacked-${grp.key}`}
+                    className="cursor-pointer"
+                    onMouseEnter={() => setHoveredGroup(grp.key)}
+                    onMouseLeave={() => setHoveredGroup(null)}
+                  >
+                    <rect
+                      x={slotLeft + 4}
+                      y={padTop - 10}
+                      width={slotW - 8}
+                      height={plotH + 62}
+                      rx={8}
+                      fill={isGroupHovered ? '#f8fafc' : 'transparent'}
+                    />
+
+                    {grp.timedCases === 0 && (
+                      <rect
+                        x={bx}
+                        y={baseY - 2}
+                        width={barW}
+                        height={2}
+                        rx={1}
+                        fill="#e2e8f0"
+                      />
+                    )}
+
+                    {grp.brackets.map((br) => {
+                      if (br.count <= 0) return null;
+                      const segBottom = yForCount(cumulativeCount);
+                      cumulativeCount += br.count;
+                      const segTop = yForCount(cumulativeCount);
+                      const segH = Math.max(2, segBottom - segTop);
+                      const isBracketHovered = hoveredBracket === br.key;
+                      const isDimmed =
+                        isGroupDimmed ||
+                        (hoveredBracket !== null && !isBracketHovered);
+
+                      return (
+                        <g
+                          key={`${grp.key}-stack-${br.key}`}
+                          onMouseEnter={() => {
+                            setHoveredGroup(grp.key);
+                            setHoveredBracket(br.key);
+                          }}
+                          onMouseLeave={() => setHoveredBracket(null)}
+                        >
+                          <title>{`${grp.label} · ${br.label}: ${br.count} ราย`}</title>
+                          <rect
+                            x={bx}
+                            y={segTop}
+                            width={barW}
+                            height={segH}
+                            rx={2}
+                            fill={br.color}
+                            opacity={isDimmed ? 0.35 : 1}
+                            stroke="#ffffff"
+                            strokeWidth={1}
+                          />
+                          {segH >= 15 && (
+                            <text
+                              x={cx}
+                              y={segTop + segH / 2 + 3.5}
+                              textAnchor="middle"
+                              fontSize={9.5}
+                              fontWeight={700}
+                              fill="#1e293b"
+                              fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                            >
+                              {br.count}
+                            </text>
+                          )}
+                        </g>
+                      );
+                    })}
+
+                    <text
+                      x={cx}
+                      y={Math.max(12, yForCount(grp.timedCases) - 6)}
+                      textAnchor="middle"
+                      fontSize={10.5}
+                      fontWeight={700}
+                      fill={grp.timedCases > 0 ? '#1e293b' : '#94a3b8'}
+                      fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                    >
+                      {grp.timedCases} ราย
+                    </text>
+
+                    <text
+                      x={cx}
+                      y={baseY + 18}
+                      textAnchor="middle"
+                      fontSize={11.5}
+                      fontWeight={700}
+                      fill="#1e293b"
+                    >
+                      {grp.label}
+                    </text>
+                    <text
+                      x={cx}
+                      y={baseY + 34}
+                      textAnchor="middle"
+                      fontSize={9.5}
+                      fill={grp.avgMinutes !== null ? '#255b87' : '#94a3b8'}
+                      fontWeight={grp.avgMinutes !== null ? 600 : 400}
+                      fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                    >
+                      {grp.avgMinutes !== null
+                        ? `เฉลี่ย ${formatAnesthesiaDuration(grp.avgMinutes)}`
+                        : 'ยังไม่บันทึกเวลา'}
+                    </text>
+                  </g>
+                );
+              })}
+            </>
+          ) : (
+            <>
+              {/* Average Duration Mode (Minutes / Hours) */}
+              {avgYTicks.map((tick, idx) => {
+                const y = yForMinutes(tick);
+                const isZero = idx === 0;
+                const tickHrs = tick / 60;
+                const tickLabel =
+                  tick === 0
+                    ? '0'
+                    : Number.isInteger(tickHrs)
+                    ? `${tickHrs} ชม.`
+                    : `${tickHrs.toFixed(1)} ชม.`;
+                return (
+                  <g key={`dur-avg-y-${tick}`}>
+                    <line
+                      x1={padLeft}
+                      y1={y}
+                      x2={padLeft + plotW}
+                      y2={y}
+                      stroke={isZero ? '#cbd5e1' : '#e2e8f0'}
+                      strokeWidth={isZero ? 1.2 : 1}
+                      strokeDasharray={isZero ? undefined : '3 3'}
+                    />
+                    <text
+                      x={padLeft - 7}
+                      y={y + 3.5}
+                      textAnchor="end"
+                      fontSize={9.5}
+                      fill="#64748b"
+                      fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                    >
+                      {tickLabel}
+                    </text>
+                  </g>
+                );
+              })}
+
+              {/* Overall Average Reference Line */}
+              {overallAvgMinutes !== null && overallAvgMinutes <= avgYMax && (
+                <g>
+                  <line
+                    x1={padLeft}
+                    y1={yForMinutes(overallAvgMinutes)}
+                    x2={padLeft + plotW}
+                    y2={yForMinutes(overallAvgMinutes)}
+                    stroke="#4a89b8"
+                    strokeWidth={1.25}
+                    strokeDasharray="5 4"
+                  />
+                  <text
+                    x={padLeft + plotW - 2}
+                    y={yForMinutes(overallAvgMinutes) - 6}
+                    textAnchor="end"
+                    fontSize={9.5}
+                    fontWeight={700}
+                    fill="#255b87"
+                  >
+                    เฉลี่ยรวมทุกเคส: {formatAnesthesiaDuration(overallAvgMinutes)}
+                  </text>
+                </g>
+              )}
+
+              {visibleGroups.map((grp, gIdx) => {
+                const slotLeft = padLeft + gIdx * slotW;
+                const cx = slotLeft + slotW / 2;
+                const barW = Math.min(54, Math.max(30, slotW * 0.4));
+                const bx = cx - barW / 2;
+                const avgVal = grp.avgMinutes ?? 0;
+                const barTop = yForMinutes(avgVal);
+                const barH = grp.avgMinutes !== null ? Math.max(4, baseY - barTop) : 0;
+                const isGroupHovered = hoveredGroup === grp.key;
+                const isDimmed = hoveredGroup !== null && !isGroupHovered;
+
+                return (
+                  <g
+                    key={`grp-avg-${grp.key}`}
+                    className="cursor-pointer"
+                    onMouseEnter={() => setHoveredGroup(grp.key)}
+                    onMouseLeave={() => setHoveredGroup(null)}
+                  >
+                    <title>
+                      {grp.avgMinutes !== null
+                        ? `${grp.label}: เฉลี่ย ${formatAnesthesiaDuration(grp.avgMinutes)} (${grp.avgMinutes} นาที) · ${grp.timedCases} ราย`
+                        : `${grp.label}: ยังไม่มีข้อมูลเวลา`}
+                    </title>
+                    <rect
+                      x={slotLeft + 4}
+                      y={padTop - 10}
+                      width={slotW - 8}
+                      height={plotH + 62}
+                      rx={8}
+                      fill={isGroupHovered ? '#f8fafc' : 'transparent'}
+                    />
+                    <rect
+                      x={bx}
+                      y={barH > 0 ? baseY - barH : baseY - 2}
+                      width={barW}
+                      height={barH > 0 ? barH : 2}
+                      rx={5}
+                      fill={barH > 0 ? grp.accentColor : '#e2e8f0'}
+                      opacity={isDimmed ? 0.4 : 1}
+                    />
+                    <text
+                      x={cx}
+                      y={Math.max(12, (barH > 0 ? baseY - barH : baseY) - 16)}
+                      textAnchor="middle"
+                      fontSize={10.5}
+                      fontWeight={700}
+                      fill={grp.avgMinutes !== null ? '#1e293b' : '#94a3b8'}
+                      fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                    >
+                      {grp.avgMinutes !== null
+                        ? formatAnesthesiaDuration(grp.avgMinutes)
+                        : '-'}
+                    </text>
+                    {grp.avgMinutes !== null && (
+                      <text
+                        x={cx}
+                        y={Math.max(23, (barH > 0 ? baseY - barH : baseY) - 4)}
+                        textAnchor="middle"
+                        fontSize={9.5}
+                        fill="#64748b"
+                        fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                      >
+                        ({grp.avgMinutes} น.)
+                      </text>
+                    )}
+                    <text
+                      x={cx}
+                      y={baseY + 18}
+                      textAnchor="middle"
+                      fontSize={11.5}
+                      fontWeight={700}
+                      fill="#1e293b"
+                    >
+                      {grp.label}
+                    </text>
+                    <text
+                      x={cx}
+                      y={baseY + 34}
+                      textAnchor="middle"
+                      fontSize={9.5}
+                      fill="#64748b"
+                      fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                    >
+                      {grp.timedCases}/{grp.totalGroupCases} ราย
+                    </text>
+                  </g>
+                );
+              })}
+            </>
+          )}
+        </svg>
+      </div>
+
+      {/* Per-Group Cards with Average Duration & 4 Duration Bracket Counts */}
+      <div
+        className={`grid grid-cols-1 sm:grid-cols-2 ${
+          visibleGroups.length <= 4 ? 'xl:grid-cols-4' : 'xl:grid-cols-3'
+        } gap-3.5`}
+      >
+        {visibleGroups.map((grp) => {
+          const isHovered = hoveredGroup === grp.key;
+          return (
+            <div
+              key={`card-${grp.key}`}
+              onMouseEnter={() => setHoveredGroup(grp.key)}
+              onMouseLeave={() => setHoveredGroup(null)}
+              className={`rounded-xl border p-4 flex flex-col justify-between gap-3 transition-colors ${
+                isHovered
+                  ? 'border-pblue-300 bg-pblue-50/25'
+                  : 'border-slate-200 bg-slate-50/50'
+              }`}
+            >
+              <div>
+                <div className="flex items-start justify-between gap-2">
+                  <span
+                    className={`inline-flex items-center px-2 py-0.5 rounded border text-xs font-bold ${grp.badgeClass}`}
+                  >
+                    {grp.label}
+                  </span>
+                  <span className="text-[11px] font-mono tabular-nums text-slate-500 whitespace-nowrap">
+                    {grp.timedCases}/{grp.totalGroupCases} ราย
+                  </span>
+                </div>
+                <div className="text-[11px] text-slate-500 mt-1">{grp.subtitle}</div>
+
+                {/* Average Duration Headline */}
+                <div className="mt-2.5 pt-2 border-t border-slate-200/70">
+                  {grp.avgMinutes !== null ? (
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-base font-bold font-mono tabular-nums text-[#243040]">
+                        {formatAnesthesiaDuration(grp.avgMinutes)}
+                      </span>
+                      <span className="text-[11px] font-mono tabular-nums text-slate-500">
+                        เฉลี่ย {grp.avgMinutes} นาที
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="text-xs text-slate-400">
+                      ยังไม่มีข้อมูลเวลาระงับความรู้สึก
+                    </div>
+                  )}
+                  {grp.minMinutes !== null && grp.maxMinutes !== null && (
+                    <div className="text-[10.5px] font-mono tabular-nums text-slate-500 mt-0.5">
+                      ช่วง: {formatAnesthesiaDuration(grp.minMinutes)} –{' '}
+                      {formatAnesthesiaDuration(grp.maxMinutes)}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* 4 Duration Brackets Breakdown */}
+              <div className="space-y-1.5 pt-1 border-t border-slate-200/70">
+                {grp.brackets.map((br) => {
+                  const pct = grp.timedCases > 0 ? (br.count / grp.timedCases) * 100 : 0;
+                  return (
+                    <div
+                      key={`${grp.key}-card-br-${br.key}`}
+                      className="space-y-0.5"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                        <span className="inline-flex items-center gap-1.5 text-slate-700">
+                          <span
+                            className="w-2 h-2 rounded-xs shrink-0"
+                            style={{ backgroundColor: br.color }}
+                          />
+                          <span>{br.label}</span>
+                        </span>
+                        <span className="font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
+                          {br.count} ราย
+                          {grp.timedCases > 0 && br.count > 0 && (
+                            <span className="font-normal text-slate-500 ml-1">
+                              ({pct.toFixed(0)}%)
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                      <div className="h-1 bg-slate-200/70 rounded-full overflow-hidden">
+                        <div
+                          className="h-full rounded-full transition-all duration-300"
+                          style={{
+                            width: `${Math.min(100, pct)}%`,
+                            backgroundColor: br.color,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Exact Cross-Tab Summary Table */}
+      <div className="overflow-x-auto border-t border-slate-100 pt-3">
+        <table className="w-full text-xs text-left">
+          <thead>
+            <tr className="text-slate-500 border-b border-pborder">
+              <th className="py-1.5 pr-3 font-semibold whitespace-nowrap">
+                เทคนิคระงับความรู้สึก
+              </th>
+              <th className="py-1.5 px-2.5 font-semibold text-right whitespace-nowrap">
+                จำนวน (บันทึกเวลา/ทั้งหมด)
+              </th>
+              <th className="py-1.5 px-2.5 font-semibold text-right whitespace-nowrap text-pblue-800">
+                เวลาเฉลี่ย
+              </th>
+              {ANESTHESIA_DURATION_BRACKETS.map((br) => (
+                <th
+                  key={`th-${br.key}`}
+                  className="py-1.5 px-2.5 font-semibold text-right whitespace-nowrap"
+                >
+                  <span className="inline-flex items-center justify-end gap-1">
+                    <span
+                      className="w-2 h-2 rounded-xs shrink-0"
+                      style={{ backgroundColor: br.color }}
+                    />
+                    <span>{br.shortLabel}</span>
+                  </span>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-pborder/60 font-mono tabular-nums">
+            {visibleGroups.map((grp) => (
+              <tr
+                key={`row-${grp.key}`}
+                onMouseEnter={() => setHoveredGroup(grp.key)}
+                onMouseLeave={() => setHoveredGroup(null)}
+                className={`transition-colors ${
+                  hoveredGroup === grp.key ? 'bg-pblue-50/50' : 'hover:bg-slate-50'
+                }`}
+              >
+                <td className="py-2 pr-3 font-sans font-semibold text-[#243040] whitespace-nowrap">
+                  {grp.label}
+                  <span className="block text-[10.5px] font-normal text-slate-500">
+                    {grp.subtitle}
+                  </span>
+                </td>
+                <td className="py-2 px-2.5 text-right whitespace-nowrap text-slate-800">
+                  <strong>{grp.timedCases}</strong>
+                  <span className="text-slate-400">/{grp.totalGroupCases} ราย</span>
+                </td>
+                <td className="py-2 px-2.5 text-right whitespace-nowrap font-semibold text-pblue-800">
+                  {grp.avgMinutes !== null
+                    ? `${formatAnesthesiaDuration(grp.avgMinutes)} (${grp.avgMinutes} น.)`
+                    : '-'}
+                </td>
+                {grp.brackets.map((br) => (
+                  <td
+                    key={`cell-${grp.key}-${br.key}`}
+                    className={`py-2 px-2.5 text-right whitespace-nowrap ${
+                      br.count > 0 ? 'font-semibold text-[#243040]' : 'text-slate-400'
+                    }`}
+                  >
+                    {br.count} ราย
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr className="border-t border-slate-300 bg-slate-50/70 font-mono tabular-nums font-semibold text-[#243040]">
+              <td className="py-2 pr-3 font-sans">รวมทั้ง 4 กลุ่ม</td>
+              <td className="py-2 px-2.5 text-right whitespace-nowrap">
+                {scopeSummary.timedCases}
+                <span className="font-normal text-slate-500">
+                  /{scopeSummary.totalGroupCases} ราย
+                </span>
+              </td>
+              <td className="py-2 px-2.5 text-right whitespace-nowrap text-pblue-800">
+                {scopeSummary.avgMinutes !== null
+                  ? `${formatAnesthesiaDuration(scopeSummary.avgMinutes)} (${scopeSummary.avgMinutes} น.)`
+                  : '-'}
+              </td>
+              {ANESTHESIA_DURATION_BRACKETS.map((br) => (
+                <td key={`ft-${br.key}`} className="py-2 px-2.5 text-right whitespace-nowrap">
+                  {scopeSummary.bracketTotals[br.key]} ราย
+                </td>
+              ))}
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+export interface MonthlyDashboardSummaryRow {
+  monthKey: string;
+  shortLabel: string;
+  fullLabel: string;
+  yearCe: string;
+  total: number;
+  electiveCount: number;
+  emergencyCount: number;
+  preOpVisited: number;
+  preOpPct: number;
+  postOpDone: number;
+  postOpTarget: number;
+  postOpPct: number;
+  highRiskAsa: number;
+  difficultAirway: number;
+  complications: number;
+  postponed: number;
+  cancelledCount: number;
+  timedCases: number;
+  avgAnesthesiaMinutes: number | null;
+}
+
+interface MonthlyDashboardSummaryChartProps {
+  rows: MonthlyDashboardSummaryRow[];
+  activeMonth: string;
+  onSelectMonth: (monthKey: string) => void;
+}
+
+export function MonthlyDashboardSummaryChart({
+  rows,
+  activeMonth,
+  onSelectMonth,
+}: MonthlyDashboardSummaryChartProps) {
+  const [selectedYear, setSelectedYear] = useState<string>('ALL');
+  const [chartMetric, setChartMetric] = useState<'volume' | 'visits' | 'clinical' | 'cancelled'>('volume');
+  const [hoveredMonth, setHoveredMonth] = useState<string | null>(null);
+
+  const availableYears = useMemo(() => {
+    const years = Array.from(
+      new Set(rows.map((r) => r.yearCe).filter((y) => Boolean(y))),
+    ).sort((a, b) => b.localeCompare(a));
+    return years;
+  }, [rows]);
+
+  const datedRows = useMemo(() => {
+    const filteredByYear =
+      selectedYear === 'ALL'
+        ? rows.filter((r) => r.monthKey !== 'UNDATED')
+        : rows.filter((r) => r.yearCe === selectedYear);
+    return filteredByYear;
+  }, [rows, selectedYear]);
+
+  const undatedRow = useMemo(
+    () => rows.find((r) => r.monthKey === 'UNDATED') ?? null,
+    [rows],
+  );
+
+  // Table shows newest months first (descending) for fast reading, chart shows chronological ascending
+  const chartRows = useMemo(
+    () => [...datedRows].sort((a, b) => a.monthKey.localeCompare(b.monthKey)),
+    [datedRows],
+  );
+
+  const tableRows = useMemo(() => {
+    const desc = [...datedRows].sort((a, b) => b.monthKey.localeCompare(a.monthKey));
+    if (
+      selectedYear === 'ALL' &&
+      undatedRow &&
+      (undatedRow.total > 0 || undatedRow.cancelledCount > 0)
+    ) {
+      desc.push(undatedRow);
+    }
+    return desc;
+  }, [datedRows, selectedYear, undatedRow]);
+
+  const totals = useMemo(() => {
+    let total = 0;
+    let electiveCount = 0;
+    let emergencyCount = 0;
+    let preOpVisited = 0;
+    let postOpDone = 0;
+    let postOpTarget = 0;
+    let highRiskAsa = 0;
+    let difficultAirway = 0;
+    let complications = 0;
+    let postponed = 0;
+    let cancelledCount = 0;
+    let timedCases = 0;
+    let weightedDuration = 0;
+
+    tableRows.forEach((r) => {
+      total += r.total;
+      electiveCount += r.electiveCount;
+      emergencyCount += r.emergencyCount;
+      preOpVisited += r.preOpVisited;
+      postOpDone += r.postOpDone;
+      postOpTarget += r.postOpTarget;
+      highRiskAsa += r.highRiskAsa;
+      difficultAirway += r.difficultAirway;
+      complications += r.complications;
+      postponed += r.postponed;
+      cancelledCount += r.cancelledCount;
+      if (r.avgAnesthesiaMinutes !== null && r.timedCases > 0) {
+        timedCases += r.timedCases;
+        weightedDuration += r.avgAnesthesiaMinutes * r.timedCases;
+      }
+    });
+
+    return {
+      total,
+      electiveCount,
+      emergencyCount,
+      preOpVisited,
+      preOpPct: total > 0 ? Math.round((preOpVisited / total) * 1000) / 10 : 0,
+      postOpDone,
+      postOpTarget,
+      postOpPct: postOpTarget > 0 ? Math.round((postOpDone / postOpTarget) * 1000) / 10 : 0,
+      highRiskAsa,
+      difficultAirway,
+      complications,
+      postponed,
+      cancelledCount,
+      timedCases,
+      avgAnesthesiaMinutes:
+        timedCases > 0 ? Math.round(weightedDuration / timedCases) : null,
+    };
+  }, [tableRows]);
+
+  const activePoint = useMemo(() => {
+    const targetKey = hoveredMonth ?? (activeMonth !== 'ALL' ? activeMonth : null);
+    if (!targetKey) return null;
+    return rows.find((r) => r.monthKey === targetKey) ?? null;
+  }, [hoveredMonth, activeMonth, rows]);
+
+  const rawMaxCount = Math.max(
+    1,
+    ...(chartMetric === 'volume'
+      ? chartRows.map((r) => Math.max(r.electiveCount, r.emergencyCount))
+      : chartMetric === 'cancelled'
+      ? chartRows.map((r) => r.cancelledCount)
+      : chartRows.map((r) => Math.max(r.highRiskAsa, r.complications, r.postponed))),
+  );
+  const { max: countYMax, ticks: countYTicks } = getIntegerChartAxis(rawMaxCount);
+  const pctYTicks = [0, 25, 50, 75, 100];
+
+  const chartHeight = 236;
+  const padTop = 30;
+  const padRight = 18;
+  const padBottom = 50;
+  const padLeft = 42;
+  const plotH = chartHeight - padTop - padBottom;
+  const baseY = padTop + plotH;
+  const slotW = Math.max(78, Math.min(118, Math.floor(680 / Math.max(1, chartRows.length))));
+  const chartWidth = Math.max(520, padLeft + padRight + chartRows.length * slotW);
+  const plotW = chartWidth - padLeft - padRight;
+
+  const yForCount = (v: number) => padTop + plotH * (1 - Math.max(0, v) / countYMax);
+  const yForPct = (pct: number) =>
+    padTop + plotH * (1 - Math.max(0, Math.min(100, pct)) / 100);
+
+  return (
+    <div className="space-y-4">
+      {/* Controls & Legend */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="no-print flex flex-wrap items-center gap-2">
+          {availableYears.length > 1 && (
+            <label className="inline-flex items-center gap-1.5 text-xs">
+              <span className="text-slate-500 font-medium">ปี:</span>
+              <select
+                value={selectedYear}
+                onChange={(e) => setSelectedYear(e.target.value)}
+                className="bg-white border border-pborder rounded-lg px-2.5 py-1 text-xs text-[#243040] focus:outline-none focus:border-pblue-400"
+              >
+                <option value="ALL">ทุกปี</option>
+                {availableYears.map((yr) => (
+                  <option key={yr} value={yr}>
+                    {formatYearBe(yr)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+
+          <div className="inline-flex items-center gap-0.5 p-0.5 bg-slate-100 rounded-lg">
+            <button
+              type="button"
+              onClick={() => setChartMetric('volume')}
+              className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                chartMetric === 'volume'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              จำนวนผู้ป่วย (Elective / E)
+            </button>
+            <button
+              type="button"
+              onClick={() => setChartMetric('visits')}
+              className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                chartMetric === 'visits'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              อัตราเยี่ยม Pre / Post-op (%)
+            </button>
+            <button
+              type="button"
+              onClick={() => setChartMetric('clinical')}
+              className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                chartMetric === 'clinical'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              เสี่ยงสูง · แทรกซ้อน · เลื่อนผ่าตัด
+            </button>
+            <button
+              type="button"
+              onClick={() => setChartMetric('cancelled')}
+              className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                chartMetric === 'cancelled'
+                  ? 'bg-white text-rose-800 shadow-xs'
+                  : 'text-slate-600 hover:text-rose-800'
+              }`}
+            >
+              ยอดยกเลิกผ่าตัด ({totals.cancelledCount})
+            </button>
+          </div>
+        </div>
+
+        {/* Legend */}
+        <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+          {chartMetric === 'volume' && (
+            <>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-xs bg-[#72b1e4] inline-block" />
+                <span>Elective</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-xs bg-[#c98392] inline-block" />
+                <span>Emergency (E)</span>
+              </span>
+            </>
+          )}
+          {chartMetric === 'visits' && (
+            <>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-xs bg-[#72b1e4] inline-block" />
+                <span>เยี่ยม Pre-op (%)</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-xs bg-[#75c69f] inline-block" />
+                <span>เยี่ยม Post-op (%)</span>
+              </span>
+            </>
+          )}
+          {chartMetric === 'clinical' && (
+            <>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-xs bg-[#e4be5b] inline-block" />
+                <span>ASA III–VI</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-xs bg-[#c98392] inline-block" />
+                <span>แทรกซ้อน</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-xs bg-[#e898ba] inline-block" />
+                <span>เลื่อนผ่าตัด</span>
+              </span>
+            </>
+          )}
+          {chartMetric === 'cancelled' && (
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-xs bg-[#e11d48] inline-block" />
+              <span>ยอดยกเลิกผ่าตัดรายเดือน (ราย · ไม่รวมในหัตถการ)</span>
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Hover / Active Month Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-slate-50/75 border border-slate-200/80 rounded-lg px-3 py-2">
+        {activePoint ? (
+          <div className="flex flex-wrap items-center gap-2.5 font-mono tabular-nums text-slate-700">
+            <strong className="font-sans text-[#243040]">{activePoint.fullLabel}:</strong>
+            <span>
+              รวม <strong className="text-[#243040]">{activePoint.total}</strong> ราย
+            </span>
+            <span className="text-slate-300" aria-hidden="true">·</span>
+            <span className="text-pblue-800">
+              Elective {activePoint.electiveCount} / E {activePoint.emergencyCount}
+            </span>
+            <span className="text-slate-300" aria-hidden="true">·</span>
+            <span>
+              Pre-op{' '}
+              <strong className="text-pblue-800">
+                {activePoint.preOpVisited}/{activePoint.total} ({activePoint.preOpPct.toFixed(1)}%)
+              </strong>
+            </span>
+            <span className="text-slate-300" aria-hidden="true">·</span>
+            <span>
+              Post-op{' '}
+              <strong className="text-pgreen-800">
+                {activePoint.postOpDone}/{activePoint.postOpTarget} ({activePoint.postOpPct.toFixed(1)}%)
+              </strong>
+            </span>
+            {activePoint.cancelledCount > 0 && (
+              <>
+                <span className="text-slate-300" aria-hidden="true">·</span>
+                <span className="text-rose-700 font-semibold">
+                  ยกเลิกผ่าตัด {activePoint.cancelledCount} ราย (ไม่นับในหัตถการ)
+                </span>
+              </>
+            )}
+            {activePoint.avgAnesthesiaMinutes !== null && (
+              <>
+                <span className="text-slate-300" aria-hidden="true">·</span>
+                <span>
+                  เฉลี่ย {formatAnesthesiaDuration(activePoint.avgAnesthesiaMinutes)}
+                </span>
+              </>
+            )}
+          </div>
+        ) : (
+          <div className="text-slate-500">
+            คลิกแท่งกราฟหรือแถวเดือนด้านล่าง เพื่อกรองดูข้อมูลทั้งแดชบอร์ดเฉพาะเดือนนั้น (เคสยกเลิกผ่าตัดแสดงแยกเป็นยอดยกเลิกเท่านั้น)
+          </div>
+        )}
+
+        {activeMonth !== 'ALL' && (
+          <button
+            type="button"
+            onClick={() => onSelectMonth('ALL')}
+            className="no-print text-[11px] font-medium text-pblue-800 hover:underline whitespace-nowrap shrink-0"
+          >
+            แสดงทุกเดือน
+          </button>
+        )}
+      </div>
+
+      {/* Monthly SVG Column Chart */}
+      {chartRows.length > 0 && (
+        <div className="overflow-x-auto pb-1">
+          <svg
+            viewBox={`0 0 ${chartWidth} ${chartHeight}`}
+            className="w-full h-auto min-w-[460px] max-h-[250px] select-none"
+            role="img"
+            aria-label="กราฟสรุปข้อมูลแดชบอร์ดรายเดือน"
+          >
+            {(chartMetric === 'visits' ? pctYTicks : countYTicks).map((tick, idx) => {
+              const y = chartMetric === 'visits' ? yForPct(tick) : yForCount(tick);
+              const isZero = idx === 0;
+              return (
+                <g key={`mo-y-${tick}`}>
+                  <line
+                    x1={padLeft}
+                    y1={y}
+                    x2={padLeft + plotW}
+                    y2={y}
+                    stroke={isZero ? '#cbd5e1' : '#e2e8f0'}
+                    strokeWidth={isZero ? 1.2 : 1}
+                    strokeDasharray={isZero ? undefined : '3 3'}
+                  />
+                  <text
+                    x={padLeft - 8}
+                    y={y + 3.5}
+                    textAnchor="end"
+                    fontSize={10}
+                    fill="#64748b"
+                    fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                  >
+                    {chartMetric === 'visits' ? `${tick}%` : tick}
+                  </text>
+                </g>
+              );
+            })}
+
+            {chartMetric === 'visits' && (
+              <line
+                x1={padLeft}
+                y1={yForPct(100)}
+                x2={padLeft + plotW}
+                y2={yForPct(100)}
+                stroke="#c98392"
+                strokeWidth={1.2}
+                strokeDasharray="5 4"
+              />
+            )}
+
+            {chartRows.map((row, idx) => {
+              const slotStart =
+                padLeft +
+                (plotW - chartRows.length * slotW) / 2 +
+                idx * slotW;
+              const cx = slotStart + slotW / 2;
+              const isSelected = activeMonth === row.monthKey;
+              const isHovered = hoveredMonth === row.monthKey;
+              const isDimmed = hoveredMonth !== null && !isHovered;
+
+              const series =
+                chartMetric === 'volume'
+                  ? [
+                      {
+                        key: 'elective',
+                        val: row.electiveCount,
+                        yTop: yForCount(row.electiveCount),
+                        color: '#72b1e4',
+                        textColor: '#255b87',
+                        text: String(row.electiveCount),
+                      },
+                      {
+                        key: 'emergency',
+                        val: row.emergencyCount,
+                        yTop: yForCount(row.emergencyCount),
+                        color: '#c98392',
+                        textColor: '#7f3849',
+                        text: String(row.emergencyCount),
+                      },
+                    ]
+                  : chartMetric === 'visits'
+                  ? [
+                      {
+                        key: 'pre',
+                        val: row.preOpPct,
+                        yTop: yForPct(row.preOpPct),
+                        color: '#72b1e4',
+                        textColor: '#255b87',
+                        text: formatPctCompact(row.preOpPct),
+                      },
+                      {
+                        key: 'post',
+                        val: row.postOpPct,
+                        yTop: yForPct(row.postOpPct),
+                        color: '#75c69f',
+                        textColor: '#23684c',
+                        text: formatPctCompact(row.postOpPct),
+                      },
+                    ]
+                  : chartMetric === 'cancelled'
+                  ? [
+                      {
+                        key: 'cancelled',
+                        val: row.cancelledCount,
+                        yTop: yForCount(row.cancelledCount),
+                        color: '#e11d48',
+                        textColor: '#9f1239',
+                        text: String(row.cancelledCount),
+                      },
+                    ]
+                  : [
+                      {
+                        key: 'asa',
+                        val: row.highRiskAsa,
+                        yTop: yForCount(row.highRiskAsa),
+                        color: '#e4be5b',
+                        textColor: '#785a12',
+                        text: String(row.highRiskAsa),
+                      },
+                      {
+                        key: 'comp',
+                        val: row.complications,
+                        yTop: yForCount(row.complications),
+                        color: '#c98392',
+                        textColor: '#7f3849',
+                        text: String(row.complications),
+                      },
+                      {
+                        key: 'postpone',
+                        val: row.postponed,
+                        yTop: yForCount(row.postponed),
+                        color: '#e898ba',
+                        textColor: '#883b5f',
+                        text: String(row.postponed),
+                      },
+                    ];
+
+              const barGap = 4;
+              const barW =
+                series.length === 1
+                  ? Math.min(34, Math.max(20, Math.floor((slotW - 26) / 1.5)))
+                  : series.length === 3
+                  ? Math.min(18, Math.max(11, Math.floor((slotW - 22) / 3)))
+                  : Math.min(24, Math.max(14, Math.floor((slotW - 24) / 2)));
+              const totalBarsW = barW * series.length + barGap * (series.length - 1);
+              const startX = cx - totalBarsW / 2;
+
+              return (
+                <g
+                  key={`mo-col-${row.monthKey}`}
+                  role="button"
+                  tabIndex={0}
+                  className="cursor-pointer focus:outline-none"
+                  onMouseEnter={() => setHoveredMonth(row.monthKey)}
+                  onMouseLeave={() => setHoveredMonth(null)}
+                  onClick={() => onSelectMonth(isSelected ? 'ALL' : row.monthKey)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onSelectMonth(isSelected ? 'ALL' : row.monthKey);
+                    }
+                  }}
+                >
+                  <title>
+                    {`${row.fullLabel}: ${row.total} ราย (Elective ${row.electiveCount} · Emergency ${row.emergencyCount}) · Pre-op ${row.preOpVisited}/${row.total} (${row.preOpPct.toFixed(1)}%) · Post-op ${row.postOpDone}/${row.postOpTarget} (${row.postOpPct.toFixed(1)}%)${row.cancelledCount > 0 ? ` · ยกเลิกผ่าตัด ${row.cancelledCount} ราย` : ''}`}
+                  </title>
+
+                  <rect
+                    x={slotStart + 3}
+                    y={padTop - 8}
+                    width={slotW - 6}
+                    height={plotH + 54}
+                    rx={8}
+                    fill={isSelected ? '#eff6ff' : isHovered ? '#f8fafc' : 'transparent'}
+                    stroke={isSelected ? '#9bcbf0' : 'transparent'}
+                    strokeWidth={1}
+                  />
+
+                  {series.map((s, sIdx) => {
+                    const bx = startX + sIdx * (barW + barGap);
+                    const bH = s.val > 0 ? Math.max(3, baseY - s.yTop) : 0;
+                    return (
+                      <g key={`${row.monthKey}-${s.key}`}>
+                        <rect
+                          x={bx}
+                          y={bH > 0 ? baseY - bH : baseY - 2}
+                          width={barW}
+                          height={bH > 0 ? bH : 2}
+                          rx={3.5}
+                          fill={bH > 0 ? s.color : '#e2e8f0'}
+                          opacity={isDimmed ? 0.45 : 1}
+                        />
+                        {(s.val > 0 || chartMetric === 'visits' || chartMetric === 'cancelled') && (
+                          <text
+                            x={bx + barW / 2}
+                            y={Math.max(12, (bH > 0 ? baseY - bH : baseY) - 5)}
+                            textAnchor="middle"
+                            fontSize={9.5}
+                            fontWeight={700}
+                            fill={s.val > 0 ? s.textColor : '#94a3b8'}
+                            fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                            opacity={isDimmed ? 0.5 : 1}
+                          >
+                            {s.text}
+                          </text>
+                        )}
+                      </g>
+                    );
+                  })}
+
+                  <text
+                    x={cx}
+                    y={baseY + 18}
+                    textAnchor="middle"
+                    fontSize={11}
+                    fontWeight={isSelected ? 700 : 600}
+                    fill={isSelected ? '#255b87' : '#1e293b'}
+                  >
+                    {row.shortLabel}
+                  </text>
+                  <text
+                    x={cx}
+                    y={baseY + 33}
+                    textAnchor="middle"
+                    fontSize={9.5}
+                    fill={chartMetric === 'cancelled' && row.cancelledCount > 0 ? '#be123c' : '#64748b'}
+                    fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                  >
+                    {chartMetric === 'cancelled'
+                      ? `(${row.cancelledCount} ยกเลิก)`
+                      : `(${row.total} ราย)`}
+                  </text>
+                </g>
+              );
+            })}
+          </svg>
+        </div>
+      )}
+
+      {/* Monthly Summary Table */}
+      <div className="overflow-x-auto border-t border-slate-100 pt-3">
+        <table className="w-full text-xs text-left">
+          <thead>
+            <tr className="text-slate-500 border-b border-pborder">
+              <th className="py-1.5 pr-3 font-semibold whitespace-nowrap">เดือน / ปี</th>
+              <th className="py-1.5 px-2 font-semibold text-right whitespace-nowrap">ทั้งหมด</th>
+              <th className="py-1.5 px-2 font-semibold text-right whitespace-nowrap">
+                Elective / E
+              </th>
+              <th className="py-1.5 px-2 font-semibold text-right whitespace-nowrap text-pblue-800">
+                เยี่ยม Pre-op
+              </th>
+              <th className="py-1.5 px-2 font-semibold text-right whitespace-nowrap text-pgreen-800">
+                เยี่ยม Post-op
+              </th>
+              <th className="py-1.5 px-2 font-semibold text-right whitespace-nowrap">ASA III–VI</th>
+              <th className="py-1.5 px-2 font-semibold text-right whitespace-nowrap">Airway</th>
+              <th className="py-1.5 px-2 font-semibold text-right whitespace-nowrap">แทรกซ้อน</th>
+              <th className="py-1.5 px-2 font-semibold text-right whitespace-nowrap">เลื่อนผ่าตัด</th>
+              <th className="py-1.5 px-2 font-semibold text-right whitespace-nowrap text-rose-700">
+                ยกเลิกผ่าตัด
+              </th>
+              <th className="py-1.5 pl-2 font-semibold text-right whitespace-nowrap">
+                เวลาระงับฯ เฉลี่ย
+              </th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-pborder/60 font-mono tabular-nums">
+            {tableRows.map((row) => {
+              const isSelected = activeMonth === row.monthKey;
+              const isHovered = hoveredMonth === row.monthKey;
+              return (
+                <tr
+                  key={`mo-row-${row.monthKey}`}
+                  onClick={() => onSelectMonth(isSelected ? 'ALL' : row.monthKey)}
+                  onMouseEnter={() => setHoveredMonth(row.monthKey)}
+                  onMouseLeave={() => setHoveredMonth(null)}
+                  className={`cursor-pointer transition-colors ${
+                    isSelected
+                      ? 'bg-pblue-50 text-pblue-900'
+                      : isHovered
+                      ? 'bg-slate-50'
+                      : 'hover:bg-slate-50/70'
+                  }`}
+                >
+                  <td className="py-2 pr-3 font-sans font-semibold text-[#243040] whitespace-nowrap">
+                    <span>{row.fullLabel}</span>
+                    {isSelected && (
+                      <span className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded bg-pblue-100 text-[10px] font-semibold text-pblue-800">
+                        กำลังดู
+                      </span>
+                    )}
+                  </td>
+                  <td className="py-2 px-2 text-right font-bold text-[#243040] whitespace-nowrap">
+                    {row.total} ราย
+                  </td>
+                  <td className="py-2 px-2 text-right whitespace-nowrap">
+                    <span className="text-pblue-800">{row.electiveCount}</span>
+                    <span className="text-slate-400"> / </span>
+                    <span className="text-prose-800">{row.emergencyCount}</span>
+                  </td>
+                  <td className="py-2 px-2 text-right whitespace-nowrap">
+                    <span className="text-slate-600">
+                      {row.preOpVisited}/{row.total}
+                    </span>{' '}
+                    <strong className="text-pblue-800">({row.preOpPct.toFixed(0)}%)</strong>
+                  </td>
+                  <td className="py-2 px-2 text-right whitespace-nowrap">
+                    <span className="text-slate-600">
+                      {row.postOpDone}/{row.postOpTarget}
+                    </span>{' '}
+                    <strong className="text-pgreen-800">({row.postOpPct.toFixed(0)}%)</strong>
+                  </td>
+                  <td className="py-2 px-2 text-right whitespace-nowrap text-slate-700">
+                    {row.highRiskAsa}
+                  </td>
+                  <td className="py-2 px-2 text-right whitespace-nowrap text-slate-700">
+                    {row.difficultAirway}
+                  </td>
+                  <td
+                    className={`py-2 px-2 text-right whitespace-nowrap ${
+                      row.complications > 0 ? 'font-semibold text-prose-700' : 'text-slate-400'
+                    }`}
+                  >
+                    {row.complications}
+                  </td>
+                  <td
+                    className={`py-2 px-2 text-right whitespace-nowrap ${
+                      row.postponed > 0 ? 'font-semibold text-pyellow-800' : 'text-slate-400'
+                    }`}
+                  >
+                    {row.postponed}
+                  </td>
+                  <td
+                    className={`py-2 px-2 text-right whitespace-nowrap ${
+                      row.cancelledCount > 0 ? 'font-semibold text-rose-700' : 'text-slate-400'
+                    }`}
+                  >
+                    {row.cancelledCount}
+                  </td>
+                  <td className="py-2 pl-2 text-right whitespace-nowrap text-slate-700">
+                    {row.avgAnesthesiaMinutes !== null
+                      ? formatAnesthesiaDuration(row.avgAnesthesiaMinutes)
+                      : '-'}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+          <tfoot>
+            <tr className="border-t border-slate-300 bg-slate-50/80 font-mono tabular-nums font-semibold text-[#243040]">
+              <td className="py-2 pr-3 font-sans">
+                รวมทั้งหมด ({tableRows.length} เดือน)
+              </td>
+              <td className="py-2 px-2 text-right whitespace-nowrap">{totals.total} ราย</td>
+              <td className="py-2 px-2 text-right whitespace-nowrap">
+                <span className="text-pblue-800">{totals.electiveCount}</span>
+                <span className="text-slate-400"> / </span>
+                <span className="text-prose-800">{totals.emergencyCount}</span>
+              </td>
+              <td className="py-2 px-2 text-right whitespace-nowrap">
+                <span>
+                  {totals.preOpVisited}/{totals.total}
+                </span>{' '}
+                <strong className="text-pblue-800">({totals.preOpPct.toFixed(0)}%)</strong>
+              </td>
+              <td className="py-2 px-2 text-right whitespace-nowrap">
+                <span>
+                  {totals.postOpDone}/{totals.postOpTarget}
+                </span>{' '}
+                <strong className="text-pgreen-800">({totals.postOpPct.toFixed(0)}%)</strong>
+              </td>
+              <td className="py-2 px-2 text-right whitespace-nowrap">{totals.highRiskAsa}</td>
+              <td className="py-2 px-2 text-right whitespace-nowrap">{totals.difficultAirway}</td>
+              <td className="py-2 px-2 text-right whitespace-nowrap">{totals.complications}</td>
+              <td className="py-2 px-2 text-right whitespace-nowrap">{totals.postponed}</td>
+              <td className="py-2 px-2 text-right whitespace-nowrap text-rose-700">
+                {totals.cancelledCount}
+              </td>
+              <td className="py-2 pl-2 text-right whitespace-nowrap">
+                {totals.avgAnesthesiaMinutes !== null
+                  ? formatAnesthesiaDuration(totals.avgAnesthesiaMinutes)
+                  : '-'}
+              </td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+
 
 

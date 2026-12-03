@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Ban,
   Building2,
   Calendar,
   CheckSquare,
@@ -23,6 +24,7 @@ import {
   isPostOpVisited,
   isPreOpDraftNotVisited,
   isPreOpVisited,
+  isSurgeryCancelled,
   matchesEvaluationSearch,
   PreAnestheticEvaluation,
 } from '../types/evaluation';
@@ -150,6 +152,8 @@ export function CaseFolderSidebar({
     const dateGroups: {
       date: string;
       total: number;
+      activeTotal: number;
+      cancelledCount: number;
       preOpDoneCount: number;
       postOpDoneCount: number;
       postOpTargetCount: number;
@@ -166,6 +170,8 @@ export function CaseFolderSidebar({
         dateGroups.push({
           date: dateKey,
           total: 0,
+          activeTotal: 0,
+          cancelledCount: 0,
           preOpDoneCount: 0,
           postOpDoneCount: 0,
           postOpTargetCount: 0,
@@ -174,9 +180,14 @@ export function CaseFolderSidebar({
       }
       const dGroup = dateGroups[dIdx];
       dGroup.total += 1;
-      if (isPreOpVisited(item)) dGroup.preOpDoneCount += 1;
-      if (isPostOpVisited(item)) dGroup.postOpDoneCount += 1;
-      if (isPostOpEligible(item, todayIso)) dGroup.postOpTargetCount += 1;
+      if (isSurgeryCancelled(item)) {
+        dGroup.cancelledCount += 1;
+      } else {
+        dGroup.activeTotal += 1;
+        if (isPreOpVisited(item)) dGroup.preOpDoneCount += 1;
+        if (isPostOpVisited(item)) dGroup.postOpDoneCount += 1;
+        if (isPostOpEligible(item, todayIso)) dGroup.postOpTargetCount += 1;
+      }
 
       const wardKey = (item.ward || '').trim() || 'ไม่ระบุหอผู้ป่วย';
       let wGroup = dGroup.wards.find((w) => w.ward === wardKey);
@@ -458,8 +469,9 @@ export function CaseFolderSidebar({
                         ) : null}
                       </div>
                       <div className="text-[10px] text-slate-500 truncate tabular-nums">
-                        {group.total} ราย · Pre {group.preOpDoneCount}/{group.total} · Post{' '}
+                        {group.activeTotal} ราย · Pre {group.preOpDoneCount}/{group.activeTotal} · Post{' '}
                         {group.postOpDoneCount}/{group.postOpTargetCount}
+                        {group.cancelledCount > 0 ? ` · ยกเลิก ${group.cancelledCount}` : ''}
                       </div>
                     </div>
                   </button>
@@ -495,6 +507,7 @@ export function CaseFolderSidebar({
                         <div className="divide-y divide-pborder/60">
                           {wGroup.items.map((item) => {
                             const isActive = item.id === activeId;
+                            const isCancelled = isSurgeryCancelled(item);
                             const preDone = isPreOpVisited(item);
                             const preNot = isPreOpDraftNotVisited(item);
                             const postDone = isPostOpVisited(item);
@@ -507,13 +520,19 @@ export function CaseFolderSidebar({
                                 className={`w-full text-left px-3.5 py-2 transition-colors ${
                                   isActive
                                     ? 'bg-pblue-50 text-[#243040]'
+                                    : isCancelled
+                                    ? 'bg-rose-50/30 hover:bg-rose-50/50 text-slate-700'
                                     : 'hover:bg-pblue-50/40 text-slate-800'
                                 }`}
                               >
                                 <div className="flex items-baseline justify-between gap-2">
                                   <span
                                     className={`text-xs truncate ${
-                                      isActive ? 'font-bold text-pblue-800' : 'font-semibold text-[#243040]'
+                                      isCancelled
+                                        ? 'font-semibold text-rose-800 line-through decoration-rose-300'
+                                        : isActive
+                                        ? 'font-bold text-pblue-800'
+                                        : 'font-semibold text-[#243040]'
                                     }`}
                                   >
                                     {item.patientName || 'ยังไม่ระบุชื่อ'}
@@ -532,50 +551,61 @@ export function CaseFolderSidebar({
                                 </div>
                                 <div className="flex items-center justify-between gap-2 mt-1 text-[10px]">
                                   <span className="inline-flex items-center gap-1.5">
-                                    <span
-                                      className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border font-medium ${
-                                        preDone
-                                          ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                                          : preNot
-                                          ? 'bg-rose-50 border-rose-200 text-rose-800'
-                                          : 'bg-amber-50 border-amber-200 text-amber-800'
-                                      }`}
-                                    >
-                                      {preDone ? (
-                                        <CheckSquare className="w-2.5 h-2.5 text-emerald-600" />
-                                      ) : preNot ? (
-                                        <XSquare className="w-2.5 h-2.5 text-rose-600" />
-                                      ) : (
-                                        <Square className="w-2.5 h-2.5 text-amber-600" />
-                                      )}
-                                      {preNot ? 'ไม่เยี่ยม Pre' : 'Pre-op'}
-                                    </span>
-                                    <span
-                                      className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border font-medium ${
-                                        postDone
-                                          ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                                          : postExclusion === 'postponed'
-                                          ? 'bg-amber-50/70 border-amber-200 text-amber-800'
-                                          : postExclusion === 'not_operated'
-                                          ? 'bg-rose-50/70 border-rose-200 text-rose-800'
-                                          : 'bg-slate-50 border-slate-200 text-slate-500'
-                                      }`}
-                                    >
-                                      {postDone ? (
-                                        <CheckSquare className="w-2.5 h-2.5 text-emerald-600" />
-                                      ) : postExclusion ? null : (
-                                        <Square className="w-2.5 h-2.5 text-slate-400" />
-                                      )}
-                                      {postDone
-                                        ? 'Post-op'
-                                        : postExclusion === 'postponed'
-                                        ? 'เลื่อน'
-                                        : postExclusion === 'not_operated'
-                                        ? 'ไม่ได้ผ่าตัด'
-                                        : postExclusion === 'future_operation'
-                                        ? 'รอผ่าตัด'
-                                        : 'Post-op'}
-                                    </span>
+                                    {isCancelled ? (
+                                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border font-semibold bg-rose-50 border-rose-200 text-rose-800">
+                                        <Ban className="w-2.5 h-2.5 text-rose-600" />
+                                        ยกเลิกผ่าตัด
+                                      </span>
+                                    ) : (
+                                      <>
+                                        <span
+                                          className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border font-medium ${
+                                            preDone
+                                              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                              : preNot
+                                              ? 'bg-rose-50 border-rose-200 text-rose-800'
+                                              : 'bg-amber-50 border-amber-200 text-amber-800'
+                                          }`}
+                                        >
+                                          {preDone ? (
+                                            <CheckSquare className="w-2.5 h-2.5 text-emerald-600" />
+                                          ) : preNot ? (
+                                            <XSquare className="w-2.5 h-2.5 text-rose-600" />
+                                          ) : (
+                                            <Square className="w-2.5 h-2.5 text-amber-600" />
+                                          )}
+                                          {preNot ? 'ไม่เยี่ยม Pre' : 'Pre-op'}
+                                        </span>
+                                        <span
+                                          className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border font-medium ${
+                                            postDone
+                                              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                              : postExclusion === 'postponed'
+                                              ? 'bg-amber-50/70 border-amber-200 text-amber-800'
+                                              : postExclusion === 'not_operated'
+                                              ? 'bg-rose-50/70 border-rose-200 text-rose-800'
+                                              : 'bg-slate-50 border-slate-200 text-slate-500'
+                                          }`}
+                                        >
+                                          {postDone ? (
+                                            <CheckSquare className="w-2.5 h-2.5 text-emerald-600" />
+                                          ) : postExclusion ? null : (
+                                            <Square className="w-2.5 h-2.5 text-slate-400" />
+                                          )}
+                                          {postDone
+                                            ? 'Post-op'
+                                            : postExclusion === 'cancelled'
+                                            ? 'ยกเลิกผ่าตัด'
+                                            : postExclusion === 'postponed'
+                                            ? 'เลื่อน'
+                                            : postExclusion === 'not_operated'
+                                            ? 'ไม่ได้ผ่าตัด'
+                                            : postExclusion === 'future_operation'
+                                            ? 'รอผ่าตัด'
+                                            : 'Post-op'}
+                                        </span>
+                                      </>
+                                    )}
                                   </span>
                                   <span className="font-mono tabular-nums text-slate-400 truncate">
                                     {[item.orRoom, item.caseOrder ? `#${item.caseOrder}` : '', item.operationTime]

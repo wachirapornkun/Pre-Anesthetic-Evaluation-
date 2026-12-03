@@ -670,6 +670,48 @@ export const SURGERY_POSTPONEMENT_REASON_OPTIONS: SurgeryPostponementReasonOptio
 export const SURGERY_POSTPONEMENT_REASON_KEYS: SurgeryPostponementReasonKey[] =
   SURGERY_POSTPONEMENT_REASON_OPTIONS.map((o) => o.key);
 
+export type SurgeryCancellationReasonKey =
+  | 'patient_declined'
+  | 'plan_changed_conservative'
+  | 'unfit_high_risk'
+  | 'referred_or_discharged'
+  | 'or_cancelled'
+  | 'other';
+
+export interface SurgeryCancellationReasonOption {
+  key: SurgeryCancellationReasonKey;
+  label: string;
+  shortLabel: string;
+}
+
+export const SURGERY_CANCELLATION_REASON_OPTIONS: SurgeryCancellationReasonOption[] = [
+  { key: 'patient_declined', label: 'ผู้ป่วยปฏิเสธ / ขอยกเลิกผ่าตัด', shortLabel: 'ผู้ป่วยปฏิเสธ' },
+  {
+    key: 'plan_changed_conservative',
+    label: 'เปลี่ยนแผนการรักษา (ไม่ผ่าตัด / Conservative)',
+    shortLabel: 'เปลี่ยนแผนไม่ผ่าตัด',
+  },
+  {
+    key: 'unfit_high_risk',
+    label: 'สภาพผู้ป่วยไม่พร้อม / ความเสี่ยงสูงเกินเกณฑ์',
+    shortLabel: 'ไม่พร้อม / High risk',
+  },
+  {
+    key: 'referred_or_discharged',
+    label: 'ส่งต่อ (Refer) / จำหน่าย (D/C)',
+    shortLabel: 'Refer / D/C',
+  },
+  {
+    key: 'or_cancelled',
+    label: 'แพทย์ / ทีมผ่าตัดยกเลิกเคส',
+    shortLabel: 'แพทย์/OR ยกเลิก',
+  },
+  { key: 'other', label: 'อื่นๆ (ระบุในหมายเหตุ)', shortLabel: 'อื่นๆ' },
+];
+
+export const SURGERY_CANCELLATION_REASON_KEYS: SurgeryCancellationReasonKey[] =
+  SURGERY_CANCELLATION_REASON_OPTIONS.map((o) => o.key);
+
 export interface SurgeryPostponementData {
   isPostponed: boolean;
   originalDateOfOperation: string;
@@ -677,6 +719,9 @@ export interface SurgeryPostponementData {
   reasons: SurgeryPostponementReasonKey[];
   otherReasonDetail: string;
   note: string;
+  isCancelled?: boolean;
+  cancelReasons?: SurgeryCancellationReasonKey[];
+  cancelNote?: string;
 }
 
 export function createEmptySurgeryPostponement(): SurgeryPostponementData {
@@ -687,11 +732,39 @@ export function createEmptySurgeryPostponement(): SurgeryPostponementData {
     reasons: [],
     otherReasonDetail: '',
     note: '',
+    isCancelled: false,
+    cancelReasons: [],
+    cancelNote: '',
   };
 }
 
+export function isSurgeryCancelled(record: PreAnestheticEvaluation): boolean {
+  return Boolean(record.formData?.surgeryPostponement?.isCancelled);
+}
+
 export function isSurgeryPostponed(record: PreAnestheticEvaluation): boolean {
-  return Boolean(record.formData?.surgeryPostponement?.isPostponed);
+  const sp = record.formData?.surgeryPostponement;
+  return Boolean(sp?.isPostponed && !sp?.isCancelled);
+}
+
+export function formatCancellationReasons(
+  data?: Partial<SurgeryPostponementData> | null,
+  short = false,
+): string {
+  if (!data?.isCancelled) return '';
+  const reasons = Array.isArray(data.cancelReasons) ? data.cancelReasons : [];
+  const note = (data.cancelNote ?? '').trim();
+  const labels = reasons
+    .map((key) => {
+      const opt = SURGERY_CANCELLATION_REASON_OPTIONS.find((o) => o.key === key);
+      if (!opt) return '';
+      return short ? opt.shortLabel : opt.label;
+    })
+    .filter(Boolean);
+  if (note && !labels.includes(note)) {
+    labels.push(note);
+  }
+  return labels.join(', ');
 }
 
 export function formatPostponementReasons(
@@ -2273,6 +2346,13 @@ export function hydrateEvaluationRecord(
                 SURGERY_POSTPONEMENT_REASON_KEYS.includes(k as SurgeryPostponementReasonKey),
               )
             : [],
+          isCancelled: Boolean(rawSp.isCancelled),
+          cancelReasons: Array.isArray(rawSp.cancelReasons)
+            ? rawSp.cancelReasons.filter((k): k is SurgeryCancellationReasonKey =>
+                SURGERY_CANCELLATION_REASON_KEYS.includes(k as SurgeryCancellationReasonKey),
+              )
+            : [],
+          cancelNote: typeof rawSp.cancelNote === 'string' ? rawSp.cancelNote : '',
         };
       })(),
       preOpNotVisited: (() => {
@@ -2705,7 +2785,11 @@ export function isPostOpVisited(record: PreAnestheticEvaluation): boolean {
   );
 }
 
-export type PostOpExclusionReason = 'postponed' | 'not_operated' | 'future_operation';
+export type PostOpExclusionReason =
+  | 'cancelled'
+  | 'postponed'
+  | 'not_operated'
+  | 'future_operation';
 
 const NON_OPERATED_PRE_OP_NOT_VISITED_REASONS: ReadonlyArray<PreOpNotVisitedReasonKey> = [
   'patient_no_show',
@@ -2718,6 +2802,9 @@ export function getPostOpExclusionReason(
   record: PreAnestheticEvaluation,
   todayIso: string = getTodayIsoDate(),
 ): PostOpExclusionReason | null {
+  if (isSurgeryCancelled(record)) {
+    return 'cancelled';
+  }
   if (isPostOpVisited(record)) {
     return null;
   }
@@ -3214,7 +3301,8 @@ export function sanitizeEvaluationForFirestore(
       postOpComplication: sanitizedPostOpComplication,
       surgeryPostponement: (() => {
         const rawSp = fd.surgeryPostponement ?? createEmptySurgeryPostponement();
-        const isPostponed = Boolean(rawSp.isPostponed);
+        const isCancelled = Boolean(rawSp.isCancelled);
+        const isPostponed = Boolean(rawSp.isPostponed) && !isCancelled;
         return {
           isPostponed,
           originalDateOfOperation: clampStr(rawSp.originalDateOfOperation ?? '', FIELD_LIMITS.date),
@@ -3229,6 +3317,16 @@ export function sanitizeEvaluationForFirestore(
           ).slice(0, SURGERY_POSTPONEMENT_REASON_KEYS.length),
           otherReasonDetail: clampStr(rawSp.otherReasonDetail ?? '', 300),
           note: clampStr(rawSp.note ?? '', 500),
+          isCancelled,
+          cancelReasons: Array.from(
+            new Set(
+              (Array.isArray(rawSp.cancelReasons) ? rawSp.cancelReasons : []).filter(
+                (k): k is SurgeryCancellationReasonKey =>
+                  SURGERY_CANCELLATION_REASON_KEYS.includes(k),
+              ),
+            ),
+          ).slice(0, SURGERY_CANCELLATION_REASON_KEYS.length),
+          cancelNote: clampStr(rawSp.cancelNote ?? '', 500),
         };
       })(),
       preOpNotVisited: (() => {
@@ -6089,6 +6187,20 @@ export function formatAnesthesiaDuration(minutes: number | null): string {
   return `${mins} นาที`;
 }
 
+export function splitAnesthesiaDurationMinutes(minutes: number | null): {
+  hours: string;
+  minutes: string;
+} {
+  if (minutes === null || !Number.isFinite(minutes) || minutes <= 0) {
+    return { hours: '', minutes: '' };
+  }
+  const rounded = Math.round(minutes);
+  return {
+    hours: String(Math.floor(rounded / 60)),
+    minutes: String(rounded % 60),
+  };
+}
+
 export type AnesthesiaDurationGroupKey = 'GA' | 'GA+RA' | 'PNB_RA';
 
 export function classifyAnesthesiaDurationGroup(
@@ -6116,4 +6228,217 @@ export function classifyAnesthesiaDurationGroup(
   if (record.anesthesiaType === 'RA') return 'PNB_RA';
   return null;
 }
+
+export type AnesthesiaDurationDetailGroupKey =
+  | 'GA_GA_RA'
+  | 'RA_RA_PNB'
+  | 'PNB'
+  | 'MAC';
+
+export function classifyAnesthesiaDurationDetailGroup(
+  record: PreAnestheticEvaluation,
+): AnesthesiaDurationDetailGroupKey | null {
+  const ap = record.formData?.anestheticPlan;
+  const gaOtherText = (ap?.gaOther || '').trim();
+  const raOtherText = (ap?.raOther || '').trim();
+  const gaOtherIsOnlyMac = /^mac$/i.test(gaOtherText);
+  const raOtherIsOnlyMac = /^mac$/i.test(raOtherText);
+  const pnbRegex =
+    /\bpnb\b|nerve\s*block|brachial|femoral|sciatic|interscalene|supraclavicular|infraclavicular|axillary|popliteal|adductor|tap\s*block|peng|fascia\s*iliaca|ankle\s*block|wrist\s*block/i;
+  const raOtherHasPnb = pnbRegex.test(raOtherText);
+  const gaOtherHasPnb = pnbRegex.test(gaOtherText);
+
+  const hasPnb =
+    Boolean(ap?.raMethods?.includes('Nerve block')) || raOtherHasPnb || gaOtherHasPnb;
+  const hasNeuraxialRa =
+    Boolean(ap?.raMethods?.includes('Spinal block')) ||
+    Boolean(ap?.raMethods?.includes('Epidural'));
+  const hasOtherNonPnbRa =
+    Boolean(ap?.raMethods?.includes('Other')) &&
+    Boolean(raOtherText) &&
+    !raOtherIsOnlyMac &&
+    !raOtherHasPnb;
+  const hasRaOtherUnchecked =
+    !ap?.raMethods?.includes('Other') &&
+    Boolean(raOtherText) &&
+    !raOtherIsOnlyMac &&
+    !raOtherHasPnb;
+  const hasNonPnbRa = hasNeuraxialRa || hasOtherNonPnbRa || hasRaOtherUnchecked;
+  const hasAnyRa =
+    Boolean(ap?.raSelected) ||
+    (ap?.raMethods?.length ?? 0) > 0 ||
+    (Boolean(raOtherText) && !raOtherIsOnlyMac);
+
+  const hasGa =
+    Boolean(ap?.gaSelected) ||
+    (ap?.gaMethods?.length ?? 0) > 0 ||
+    (Boolean(gaOtherText) && !gaOtherIsOnlyMac && !gaOtherHasPnb);
+
+  const hasMac =
+    Boolean(ap?.macSelected) ||
+    record.anesthesiaType === 'MAC' ||
+    /\bmac\b/i.test(gaOtherText) ||
+    /\bmac\b/i.test(raOtherText);
+
+  // 1. GA & GA+RA (GA alone, GA+RA, or GA+PNB)
+  if (hasGa) return 'GA_GA_RA';
+  // 2. RA & RA+PNB (Spinal / Epidural / Other RA, with or without PNB)
+  if (hasNonPnbRa) return 'RA_RA_PNB';
+  // 3. PNB (Peripheral Nerve Block without GA or neuraxial RA)
+  if (hasPnb) return 'PNB';
+  // RA selected without sub-methods falls into RA & RA+PNB
+  if (hasAnyRa) return 'RA_RA_PNB';
+  // 4. MAC
+  if (hasMac) return 'MAC';
+
+  if (record.anesthesiaType === 'GA+RA' || record.anesthesiaType === 'GA') return 'GA_GA_RA';
+  if (record.anesthesiaType === 'RA') return 'RA_RA_PNB';
+  return null;
+}
+
+export type AnesthesiaDurationBracketKey =
+  | 'lt_1_5'
+  | '1_5_to_2_5'
+  | '2_5_to_3_5'
+  | 'gt_3_5';
+
+export interface AnesthesiaDurationBracketDef {
+  key: AnesthesiaDurationBracketKey;
+  label: string;
+  shortLabel: string;
+  rangeHint: string;
+  color: string;
+}
+
+export const ANESTHESIA_DURATION_BRACKETS: AnesthesiaDurationBracketDef[] = [
+  {
+    key: 'lt_1_5',
+    label: '< 1.5 ชั่วโมง',
+    shortLabel: '< 1.5 ชม.',
+    rangeHint: '< 90 นาที',
+    color: '#72b1e4',
+  },
+  {
+    key: '1_5_to_2_5',
+    label: '1.5–2.5 ชั่วโมง',
+    shortLabel: '1.5–2.5 ชม.',
+    rangeHint: '90–150 นาที',
+    color: '#75c69f',
+  },
+  {
+    key: '2_5_to_3_5',
+    label: '2.5–3.5 ชั่วโมง',
+    shortLabel: '2.5–3.5 ชม.',
+    rangeHint: '151–210 นาที',
+    color: '#e4be5b',
+  },
+  {
+    key: 'gt_3_5',
+    label: '> 3.5 ชั่วโมง',
+    shortLabel: '> 3.5 ชม.',
+    rangeHint: '> 210 นาที',
+    color: '#c98392',
+  },
+];
+
+export function classifyAnesthesiaDurationBracket(
+  minutes: number | null,
+): AnesthesiaDurationBracketKey | null {
+  if (minutes === null || !Number.isFinite(minutes) || minutes <= 0) return null;
+  if (minutes < 90) return 'lt_1_5';
+  if (minutes <= 150) return '1_5_to_2_5';
+  if (minutes <= 210) return '2_5_to_3_5';
+  return 'gt_3_5';
+}
+
+const THAI_MONTH_NAMES_SHORT = [
+  'ม.ค.',
+  'ก.พ.',
+  'มี.ค.',
+  'เม.ย.',
+  'พ.ค.',
+  'มิ.ย.',
+  'ก.ค.',
+  'ส.ค.',
+  'ก.ย.',
+  'ต.ค.',
+  'พ.ย.',
+  'ธ.ค.',
+];
+
+const THAI_MONTH_NAMES_FULL = [
+  'มกราคม',
+  'กุมภาพันธ์',
+  'มีนาคม',
+  'เมษายน',
+  'พฤษภาคม',
+  'มิถุนายน',
+  'กรกฎาคม',
+  'สิงหาคม',
+  'กันยายน',
+  'ตุลาคม',
+  'พฤศจิกายน',
+  'ธันวาคม',
+];
+
+export function getRecordMonthKey(record: PreAnestheticEvaluation): string {
+  const candidates: unknown[] = [
+    record.dateOfOperation,
+    record.dateOfVisit,
+    record.formData?.postAnesthesia?.visitDate,
+    record.createdAt,
+    record.updatedAt,
+  ];
+  for (const raw of candidates) {
+    if (typeof raw === 'string') {
+      const m = raw.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (m) {
+        const rawYear = Number(m[1]);
+        const yearCe = rawYear > 2400 ? rawYear - 543 : rawYear;
+        const monthNum = Number(m[2]);
+        if (monthNum >= 1 && monthNum <= 12) {
+          return `${String(yearCe).padStart(4, '0')}-${String(monthNum).padStart(2, '0')}`;
+        }
+      }
+    } else if (
+      raw &&
+      typeof raw === 'object' &&
+      'toDate' in raw &&
+      typeof (raw as { toDate?: unknown }).toDate === 'function'
+    ) {
+      const dt = (raw as { toDate: () => Date }).toDate();
+      if (dt instanceof Date && !Number.isNaN(dt.getTime())) {
+        const rawYear = dt.getFullYear();
+        const yearCe = rawYear > 2400 ? rawYear - 543 : rawYear;
+        return `${String(yearCe).padStart(4, '0')}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+      }
+    }
+  }
+  return 'UNDATED';
+}
+
+export function formatThaiMonthYearLabel(monthKey: string): {
+  shortLabel: string;
+  fullLabel: string;
+  yearCe: string;
+} {
+  if (monthKey === 'UNDATED') {
+    return { shortLabel: 'ไม่ระบุวันที่', fullLabel: 'ไม่ระบุวันที่ผ่าตัด/เยี่ยม', yearCe: '' };
+  }
+  const m = /^(\d{4})-(\d{2})$/.exec(monthKey);
+  if (!m) return { shortLabel: monthKey, fullLabel: monthKey, yearCe: '' };
+  const yearCeNum = Number(m[1]);
+  const monthIdx = Number(m[2]) - 1;
+  const beYear = yearCeNum + 543;
+  const shortYear = String(beYear).slice(-2);
+  const mShort = THAI_MONTH_NAMES_SHORT[monthIdx] ?? m[2];
+  const mFull = THAI_MONTH_NAMES_FULL[monthIdx] ?? m[2];
+  return {
+    shortLabel: `${mShort} ${shortYear}`,
+    fullLabel: `${mFull} ${beYear}`,
+    yearCe: m[1],
+  };
+}
+
+
 

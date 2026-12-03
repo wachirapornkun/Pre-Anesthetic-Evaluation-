@@ -19,6 +19,7 @@ import {
   ConsultType,
   deriveAnesthesiaType,
   DurationUnit,
+  formatCancellationReasons,
   formatPostponementReasons,
   formatPreOpNotVisitedReasons,
   formatThaiDateBE,
@@ -554,28 +555,44 @@ export function EditableA4PreOpSheet({
               </span>
             </div>
 
-            {fd.surgeryPostponement?.isPostponed && (
-              <div className="flex items-center justify-between gap-2 text-[10.5px] text-amber-950 bg-amber-50 border border-amber-300 px-2 py-0.5 rounded-xs">
+            {fd.surgeryPostponement?.isCancelled ? (
+              <div className="flex items-center justify-between gap-2 text-[10.5px] text-rose-950 bg-rose-50 border border-rose-400 px-2 py-0.5 rounded-xs">
                 <span>
-                  <strong>เลื่อนวันผ่าตัด:</strong>{' '}
-                  {fd.surgeryPostponement.originalDateOfOperation
-                    ? `เดิม ${formatThaiDateBE(fd.surgeryPostponement.originalDateOfOperation)}`
-                    : ''}
-                  {fd.surgeryPostponement.postponedToDate
-                    ? ` → ใหม่ ${formatThaiDateBE(fd.surgeryPostponement.postponedToDate)}`
-                    : ' → ยังไม่ระบุวันใหม่'}
-                  {formatPostponementReasons(fd.surgeryPostponement)
-                    ? ` · เหตุผล: ${formatPostponementReasons(fd.surgeryPostponement)}`
-                    : ''}
+                  <strong>ยกเลิกผ่าตัด (ไม่นับรวมในสถิติหัตถการ):</strong>{' '}
+                  {formatCancellationReasons(fd.surgeryPostponement) || 'ยังไม่ระบุเหตุผล'}
                 </span>
                 <button
                   type="button"
                   onClick={onSwitchToDetailedForm}
-                  className="text-amber-900 underline font-semibold shrink-0"
+                  className="text-rose-900 underline font-semibold shrink-0"
                 >
                   แก้ไข
                 </button>
               </div>
+            ) : (
+              fd.surgeryPostponement?.isPostponed && (
+                <div className="flex items-center justify-between gap-2 text-[10.5px] text-amber-950 bg-amber-50 border border-amber-300 px-2 py-0.5 rounded-xs">
+                  <span>
+                    <strong>เลื่อนวันผ่าตัด:</strong>{' '}
+                    {fd.surgeryPostponement.originalDateOfOperation
+                      ? `เดิม ${formatThaiDateBE(fd.surgeryPostponement.originalDateOfOperation)}`
+                      : ''}
+                    {fd.surgeryPostponement.postponedToDate
+                      ? ` → ใหม่ ${formatThaiDateBE(fd.surgeryPostponement.postponedToDate)}`
+                      : ' → ยังไม่ระบุวันใหม่'}
+                    {formatPostponementReasons(fd.surgeryPostponement)
+                      ? ` · เหตุผล: ${formatPostponementReasons(fd.surgeryPostponement)}`
+                      : ''}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onSwitchToDetailedForm}
+                    className="text-amber-900 underline font-semibold shrink-0"
+                  >
+                    แก้ไข
+                  </button>
+                </div>
+              )
             )}
             {fd.preOpNotVisited?.isNotVisited && (
               <div className="flex items-center justify-between gap-2 text-[10.5px] text-rose-950 bg-rose-50 border border-rose-300 px-2 py-0.5 rounded-xs">

@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowDownWideNarrow,
   ArrowRight,
+  Ban,
   Calendar,
   Check,
   CheckCircle2,
@@ -44,6 +45,7 @@ import {
   DurationUnit,
   evaluateNpoStatus,
   EvaluationFormData,
+  formatCancellationReasons,
   formatFastingHours,
   formatOxygenSupportSummary,
   formatPostponementReasons,
@@ -74,7 +76,9 @@ import {
   RaMethod,
   refreshAutoProblems,
   sortProblemListBySeverity,
+  SURGERY_CANCELLATION_REASON_OPTIONS,
   SURGERY_POSTPONEMENT_REASON_OPTIONS,
+  SurgeryCancellationReasonKey,
   SurgeryPostponementData,
   SurgeryPostponementReasonKey,
   syncPremedicationWithMedications,
@@ -369,8 +373,22 @@ export function PreAnestheticForm({
       : [...sp.reasons, reasonKey];
     updatePostponement({
       isPostponed: true,
+      isCancelled: false,
       originalDateOfOperation: sp.originalDateOfOperation || value.dateOfOperation || '',
       reasons: nextReasons,
+    });
+  };
+
+  const toggleCancellationReason = (reasonKey: SurgeryCancellationReasonKey) => {
+    const current = Array.isArray(sp.cancelReasons) ? sp.cancelReasons : [];
+    const exists = current.includes(reasonKey);
+    const nextReasons = exists
+      ? current.filter((k) => k !== reasonKey)
+      : [...current, reasonKey];
+    updatePostponement({
+      isCancelled: true,
+      isPostponed: false,
+      cancelReasons: nextReasons,
     });
   };
 
@@ -1457,11 +1475,12 @@ export function PreAnestheticForm({
             >
               <input
                 type="checkbox"
-                checked={sp.isPostponed}
+                checked={sp.isPostponed && !sp.isCancelled}
                 onChange={(e) => {
                   const checked = e.target.checked;
                   updatePostponement({
                     isPostponed: checked,
+                    isCancelled: checked ? false : sp.isCancelled,
                     originalDateOfOperation:
                       checked && !sp.originalDateOfOperation
                         ? value.dateOfOperation || ''
@@ -1472,11 +1491,34 @@ export function PreAnestheticForm({
               />
               <Calendar className="w-3.5 h-3.5 text-amber-700 shrink-0" />
               <span>เลื่อนวันผ่าตัด</span>
-              {sp.isPostponed && sp.postponedToDate && (
+              {sp.isPostponed && !sp.isCancelled && sp.postponedToDate && (
                 <span className="font-mono tabular-nums text-[11px] text-amber-800">
                   → {formatThaiDateBE(sp.postponedToDate)}
                 </span>
               )}
+            </label>
+
+            <label
+              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
+                sp.isCancelled
+                  ? 'bg-red-50 border-red-400 text-red-950'
+                  : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={Boolean(sp.isCancelled)}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  updatePostponement({
+                    isCancelled: checked,
+                    isPostponed: checked ? false : sp.isPostponed,
+                  });
+                }}
+                className="rounded border-slate-300 text-red-700 focus:ring-red-600"
+              />
+              <Ban className="w-3.5 h-3.5 text-red-700 shrink-0" />
+              <span>ยกเลิกผ่าตัด</span>
             </label>
 
             <label
@@ -1496,7 +1538,12 @@ export function PreAnestheticForm({
               <span>ใบเยี่ยม Pre-op ฉบับร่าง (ไม่ได้เยี่ยม)</span>
             </label>
 
-            {sp.isPostponed && formatPostponementReasons(sp, true) && (
+            {sp.isCancelled && formatCancellationReasons(sp, true) && (
+              <span className="text-[11px] text-red-800 truncate max-w-md">
+                ยกเลิกผ่าตัด: {formatCancellationReasons(sp, true)}
+              </span>
+            )}
+            {sp.isPostponed && !sp.isCancelled && formatPostponementReasons(sp, true) && (
               <span className="text-[11px] text-amber-900 truncate max-w-md">
                 เหตุผลเลื่อน: {formatPostponementReasons(sp, true)}
               </span>
@@ -1508,7 +1555,78 @@ export function PreAnestheticForm({
             )}
           </div>
 
-          {sp.isPostponed && (
+          {sp.isCancelled && (
+            <div className="bg-red-50/75 border border-red-200 rounded-lg p-3 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-semibold text-red-950">
+                    บันทึกการยกเลิกผ่าตัด (เก็บเป็นยอดยกเลิกผ่าตัดเท่านั้น)
+                  </div>
+                  <p className="text-[11px] text-red-800/90 mt-0.5">
+                    ผู้ป่วยรายนี้จะไม่ถูกนำไปนับรวมในจำนวนหัตถการและสถิติข้อมูลคลินิกต่างๆ บนแดชบอร์ด
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updatePostponement({
+                      isCancelled: false,
+                      cancelReasons: [],
+                      cancelNote: '',
+                    })
+                  }
+                  className="text-[11px] font-medium text-red-800 hover:text-red-950 hover:underline"
+                >
+                  ยกเลิกสถานะ (กลับมาผ่าตัดตามปกติ)
+                </button>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-medium text-red-950">
+                  เหตุผลที่ยกเลิกผ่าตัด (เลือกได้มากกว่า 1 ข้อ)
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+                  {SURGERY_CANCELLATION_REASON_OPTIONS.map((opt) => {
+                    const checked = (sp.cancelReasons ?? []).includes(opt.key);
+                    return (
+                      <label
+                        key={opt.key}
+                        className={`flex items-center gap-2 px-2.5 py-1.5 rounded-md border text-xs cursor-pointer transition-colors ${
+                          checked
+                            ? 'bg-red-100/90 border-red-400 text-red-950 font-medium'
+                            : 'bg-white border-red-200/80 text-slate-700 hover:bg-red-50'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleCancellationReason(opt.key)}
+                          className="rounded border-slate-300 text-red-700 focus:ring-red-600"
+                        />
+                        <span className="truncate">{opt.label}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] font-medium text-red-950">
+                  หมายเหตุ / รายละเอียดการยกเลิกผ่าตัด (ไม่บังคับ)
+                </span>
+                <input
+                  type="text"
+                  value={sp.cancelNote ?? ''}
+                  onChange={(e) => updatePostponement({ cancelNote: e.target.value })}
+                  placeholder="ระบุเหตุผลหรือรายละเอียดเพิ่มเติม..."
+                  maxLength={500}
+                  className={inputBase}
+                />
+              </label>
+            </div>
+          )}
+
+          {sp.isPostponed && !sp.isCancelled && (
             <div className="bg-amber-50/70 border border-amber-200 rounded-lg p-3 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs font-semibold text-amber-950">

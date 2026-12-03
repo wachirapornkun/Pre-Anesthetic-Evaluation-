@@ -3,6 +3,7 @@ import {
   computeClinicalSummary,
   CONSULT_TYPE_OPTIONS,
   formatBloodGasSummary,
+  formatCancellationReasons,
   formatConsultSummary,
   formatDrinkingDetail,
   formatDrugAddictionDetail,
@@ -19,6 +20,8 @@ import {
   formatWardWithBed,
   getEffectiveEvaluationStatus,
   getMedicationLines,
+  isSurgeryCancelled,
+  isSurgeryPostponed,
   PreAnestheticEvaluation,
   summarizePostOpComplications,
 } from '../types/evaluation';
@@ -90,6 +93,8 @@ export function exportEvaluationsCsv(records: PreAnestheticEvaluation[], filenam
     'Original Operation Date (วันผ่าตัดเดิม)',
     'Postponed To Date (วันผ่าตัดใหม่)',
     'Postponement Reasons (เหตุผลที่เลื่อนผ่าตัด)',
+    'Surgery Cancelled (ยกเลิกผ่าตัด)',
+    'Cancellation Reasons (เหตุผลที่ยกเลิกผ่าตัด)',
     'Pre-op Not Visited (ไม่ได้เยี่ยม Pre-op)',
     'Pre-op Not Visited Reasons (เหตุผลที่ไม่ได้เยี่ยม)',
     'Status',
@@ -173,21 +178,25 @@ export function exportEvaluationsCsv(records: PreAnestheticEvaluation[], filenam
         : fd.postAnesthesia.complicationStatus === 'no'
         ? 'No'
         : '',
-      fd.surgeryPostponement?.isPostponed ? 'Yes' : 'No',
-      fd.surgeryPostponement?.isPostponed
-        ? formatThaiDateBE(fd.surgeryPostponement.originalDateOfOperation || '')
+      isSurgeryPostponed(r) ? 'Yes' : 'No',
+      isSurgeryPostponed(r)
+        ? formatThaiDateBE(fd.surgeryPostponement?.originalDateOfOperation || '')
         : '',
-      fd.surgeryPostponement?.isPostponed
-        ? formatThaiDateBE(fd.surgeryPostponement.postponedToDate || '')
+      isSurgeryPostponed(r)
+        ? formatThaiDateBE(fd.surgeryPostponement?.postponedToDate || '')
         : '',
-      fd.surgeryPostponement?.isPostponed
+      isSurgeryPostponed(r)
         ? formatPostponementReasons(fd.surgeryPostponement)
+        : '',
+      isSurgeryCancelled(r) ? 'Yes' : 'No',
+      isSurgeryCancelled(r)
+        ? formatCancellationReasons(fd.surgeryPostponement)
         : '',
       fd.preOpNotVisited?.isNotVisited ? 'Yes' : 'No',
       fd.preOpNotVisited?.isNotVisited
         ? formatPreOpNotVisitedReasons(fd.preOpNotVisited)
         : '',
-      getEffectiveEvaluationStatus(r),
+      isSurgeryCancelled(r) ? 'cancelled' : getEffectiveEvaluationStatus(r),
     ]
       .map(escapeCsvCell)
       .join(',');
@@ -367,7 +376,11 @@ export function exportSingleHtmlReport(record: PreAnestheticEvaluation) {
         )}
       </div>
       ${
-        fd.surgeryPostponement?.isPostponed
+        fd.surgeryPostponement?.isCancelled
+          ? `<div class="field" style="background:#fff1f2;border:1px solid #f43f5e;padding:2px 6px;color:#881337;"><strong>ยกเลิกผ่าตัด (ไม่นับรวมในสถิติหัตถการ):</strong> ${esc(
+              formatCancellationReasons(fd.surgeryPostponement) || 'ยังไม่ระบุเหตุผล',
+            )}</div>`
+          : fd.surgeryPostponement?.isPostponed
           ? `<div class="field" style="background:#fffbeb;border:1px solid #f59e0b;padding:2px 6px;"><strong>เลื่อนวันผ่าตัด:</strong> ${
               fd.surgeryPostponement.originalDateOfOperation
                 ? `เดิม ${esc(formatThaiDateBE(fd.surgeryPostponement.originalDateOfOperation))}`

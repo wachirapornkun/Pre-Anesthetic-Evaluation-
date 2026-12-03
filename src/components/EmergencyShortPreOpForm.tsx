@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownWideNarrow,
   ArrowRight,
+  Ban,
   Clock,
   FileText,
   Plus,
@@ -19,9 +20,11 @@ import {
   AsaClass,
   classifyAnesthesiaDurationGroup,
   computeAnesthesiaDurationMinutes,
+  createEmptySurgeryPostponement,
   deriveAnesthesiaType,
   EvaluationFormData,
   formatAnesthesiaDuration,
+  formatCancellationReasons,
   formatThaiScheduleDate,
   GaMethod,
   generateAutoProblemEntries,
@@ -38,6 +41,10 @@ import {
   RaMethod,
   refreshAutoProblems,
   sortProblemListBySeverity,
+  splitAnesthesiaDurationMinutes,
+  SURGERY_CANCELLATION_REASON_OPTIONS,
+  SurgeryCancellationReasonKey,
+  SurgeryPostponementData,
   syncProblemListWithPatientData,
   TriStatus,
 } from '../types/evaluation';
@@ -119,6 +126,29 @@ export function EmergencyShortPreOpForm({
   const ap = fd.anestheticPlan;
   const pm = fd.premedication;
   const pa = fd.postAnesthesia;
+  const sp = fd.surgeryPostponement ?? createEmptySurgeryPostponement();
+
+  const updatePostponement = (patch: Partial<SurgeryPostponementData>) => {
+    updateFormData({
+      surgeryPostponement: {
+        ...sp,
+        ...patch,
+      },
+    });
+  };
+
+  const toggleCancellationReason = (reasonKey: SurgeryCancellationReasonKey) => {
+    const current = Array.isArray(sp.cancelReasons) ? sp.cancelReasons : [];
+    const exists = current.includes(reasonKey);
+    const nextReasons = exists
+      ? current.filter((k) => k !== reasonKey)
+      : [...current, reasonKey];
+    updatePostponement({
+      isCancelled: true,
+      isPostponed: false,
+      cancelReasons: nextReasons,
+    });
+  };
 
   const effectiveScheduleType = getEffectiveScheduleType(value);
   const isEmergencyCase = effectiveScheduleType === 'emergency' || value.asaEmergency;
@@ -242,6 +272,53 @@ export function EmergencyShortPreOpForm({
         },
       },
     });
+  };
+
+  const initialSplit = splitAnesthesiaDurationMinutes(anesthesiaDurationMin);
+  const [hoursInput, setHoursInput] = useState(initialSplit.hours);
+  const [minutesInput, setMinutesInput] = useState(initialSplit.minutes);
+  const lastEmittedTotalRef = useRef<number | null>(anesthesiaDurationMin);
+
+  useEffect(() => {
+    if (anesthesiaDurationMin !== lastEmittedTotalRef.current) {
+      const nextSplit = splitAnesthesiaDurationMinutes(anesthesiaDurationMin);
+      setHoursInput(nextSplit.hours);
+      setMinutesInput(nextSplit.minutes);
+      lastEmittedTotalRef.current = anesthesiaDurationMin;
+    }
+  }, [anesthesiaDurationMin, value.id]);
+
+  const handleDurationPartsChange = (nextHoursRaw: string, nextMinutesRaw: string) => {
+    const cleanH = nextHoursRaw.replace(/\D/g, '').slice(0, 2);
+    const cleanM = nextMinutesRaw.replace(/\D/g, '').slice(0, 3);
+    setHoursInput(cleanH);
+    setMinutesInput(cleanM);
+
+    if (cleanH === '' && cleanM === '') {
+      lastEmittedTotalRef.current = null;
+      updateAnesthesiaDuration('');
+      return;
+    }
+    const hNum = cleanH === '' ? 0 : parseInt(cleanH, 10);
+    const mNum = cleanM === '' ? 0 : parseInt(cleanM, 10);
+    const total = Math.min(24 * 60, hNum * 60 + mNum);
+    lastEmittedTotalRef.current = total > 0 ? total : null;
+    updateAnesthesiaDuration(total > 0 ? String(total) : '');
+  };
+
+  const normalizeDurationPartsOnBlur = () => {
+    if (hoursInput === '' && minutesInput === '') return;
+    const hNum = hoursInput === '' ? 0 : parseInt(hoursInput, 10);
+    const mNum = minutesInput === '' ? 0 : parseInt(minutesInput, 10);
+    const total = Math.min(24 * 60, hNum * 60 + mNum);
+    if (total <= 0) {
+      setHoursInput('');
+      setMinutesInput('');
+      return;
+    }
+    const normalized = splitAnesthesiaDurationMinutes(total);
+    setHoursInput(normalized.hours);
+    setMinutesInput(normalized.minutes);
   };
 
   const hasOtherUnderlyingChip = (label: string) => {
@@ -627,6 +704,100 @@ export function EmergencyShortPreOpForm({
                 />
               </div>
             </div>
+          </div>
+
+          {/* Cancel Surgery Option */}
+          <div className="pt-2.5 border-t border-slate-100 space-y-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <label
+                className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
+                  sp.isCancelled
+                    ? 'bg-red-50 border-red-400 text-red-950'
+                    : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={Boolean(sp.isCancelled)}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    updatePostponement({
+                      isCancelled: checked,
+                      isPostponed: checked ? false : sp.isPostponed,
+                    });
+                  }}
+                  className="rounded border-slate-300 text-red-700 focus:ring-red-600"
+                />
+                <Ban className="w-3.5 h-3.5 text-red-700 shrink-0" />
+                <span>ยกเลิกผ่าตัด</span>
+              </label>
+              {sp.isCancelled && formatCancellationReasons(sp, true) && (
+                <span className="text-[11px] text-red-800 truncate max-w-md">
+                  เหตุผล: {formatCancellationReasons(sp, true)}
+                </span>
+              )}
+            </div>
+
+            {sp.isCancelled && (
+              <div className="bg-red-50/75 border border-red-200 rounded-lg p-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-semibold text-red-950">
+                      บันทึกการยกเลิกผ่าตัด (เก็บเป็นยอดยกเลิกผ่าตัดเท่านั้น)
+                    </div>
+                    <p className="text-[11px] text-red-800/90 mt-0.5">
+                      เคสนี้จะไม่ถูกนำไปนับรวมในจำนวนหัตถการและสถิติข้อมูลคลินิกต่างๆ บนแดชบอร์ด
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updatePostponement({
+                        isCancelled: false,
+                        cancelReasons: [],
+                        cancelNote: '',
+                      })
+                    }
+                    className="text-[11px] font-medium text-red-800 hover:text-red-950 hover:underline"
+                  >
+                    ยกเลิกสถานะ
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+                  {SURGERY_CANCELLATION_REASON_OPTIONS.map((opt) => {
+                    const checked = (sp.cancelReasons ?? []).includes(opt.key);
+                    return (
+                      <label
+                        key={opt.key}
+                        className={`flex items-center gap-2 px-2.5 py-1.5 rounded-md border text-xs cursor-pointer transition-colors ${
+                          checked
+                            ? 'bg-red-100/90 border-red-400 text-red-950 font-medium'
+                            : 'bg-white border-red-200/80 text-slate-700 hover:bg-red-50'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleCancellationReason(opt.key)}
+                          className="rounded border-slate-300 text-red-700 focus:ring-red-600"
+                        />
+                        <span className="truncate">{opt.label}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+
+                <input
+                  type="text"
+                  value={sp.cancelNote ?? ''}
+                  onChange={(e) => updatePostponement({ cancelNote: e.target.value })}
+                  placeholder="หมายเหตุการยกเลิกผ่าตัด (ไม่บังคับ)..."
+                  maxLength={500}
+                  className={`${inputBase} w-full text-xs`}
+                />
+              </div>
+            )}
           </div>
         </section>
 
@@ -1119,28 +1290,50 @@ export function EmergencyShortPreOpForm({
                 <Clock className="w-3.5 h-3.5 text-blue-700 shrink-0" />
                 รวมเวลาระงับความรู้สึก (Anesthesia Time)
               </span>
-              <div className="flex items-center gap-1.5">
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={16}
-                  aria-label="รวมเวลาระงับความรู้สึก (นาที)"
-                  placeholder="เช่น 90 หรือ 1:30"
-                  value={rawDurationValue}
-                  onChange={(e) => updateAnesthesiaDuration(e.target.value)}
-                  className={`${inputBase} w-32 font-mono tabular-nums text-xs`}
-                />
-                <span className="text-xs font-medium text-slate-600">นาที</span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <label className="inline-flex items-center gap-1">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={2}
+                    aria-label="ระยะเวลาระงับความรู้สึก (ชั่วโมง)"
+                    placeholder="0"
+                    value={hoursInput}
+                    onChange={(e) => handleDurationPartsChange(e.target.value, minutesInput)}
+                    onBlur={normalizeDurationPartsOnBlur}
+                    className={`${inputBase} w-14 text-center font-mono tabular-nums text-xs`}
+                  />
+                  <span className="text-xs font-medium text-slate-600">ชั่วโมง</span>
+                </label>
+                <label className="inline-flex items-center gap-1">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={3}
+                    aria-label="ระยะเวลาระงับความรู้สึก (นาที)"
+                    placeholder="00"
+                    value={minutesInput}
+                    onChange={(e) => handleDurationPartsChange(hoursInput, e.target.value)}
+                    onBlur={normalizeDurationPartsOnBlur}
+                    className={`${inputBase} w-14 text-center font-mono tabular-nums text-xs`}
+                  />
+                  <span className="text-xs font-medium text-slate-600">นาที</span>
+                </label>
               </div>
               {anesthesiaDurationMin !== null && (
                 <span className="inline-flex items-center px-2.5 py-1 rounded-md bg-blue-50 border border-blue-200 text-xs font-mono tabular-nums font-bold text-blue-900">
                   = {formatAnesthesiaDuration(anesthesiaDurationMin)} ({anesthesiaDurationMin} นาที)
                 </span>
               )}
-              {rawDurationValue.trim() !== '' && (
+              {(hoursInput !== '' || minutesInput !== '' || rawDurationValue.trim() !== '') && (
                 <button
                   type="button"
-                  onClick={() => updateAnesthesiaDuration('')}
+                  onClick={() => {
+                    setHoursInput('');
+                    setMinutesInput('');
+                    lastEmittedTotalRef.current = null;
+                    updateAnesthesiaDuration('');
+                  }}
                   className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-500 hover:text-rose-700 hover:bg-rose-50 rounded-md"
                 >
                   <RotateCcw className="w-3 h-3" />
@@ -1150,19 +1343,25 @@ export function EmergencyShortPreOpForm({
             </div>
 
             <div className="flex flex-wrap items-center gap-1">
-              <span className="text-[11px] text-slate-500 mr-1">เลือกด่วน (นาที):</span>
+              <span className="text-[11px] text-slate-500 mr-1">เลือกด่วน:</span>
               {QUICK_DURATION_PRESETS.map((mins) => (
                 <button
                   key={mins}
                   type="button"
-                  onClick={() => updateAnesthesiaDuration(String(mins))}
+                  onClick={() => {
+                    const nextSplit = splitAnesthesiaDurationMinutes(mins);
+                    setHoursInput(nextSplit.hours);
+                    setMinutesInput(nextSplit.minutes);
+                    lastEmittedTotalRef.current = mins;
+                    updateAnesthesiaDuration(String(mins));
+                  }}
                   className={`px-2 py-1 text-[11px] font-mono tabular-nums font-medium rounded border transition-colors ${
                     anesthesiaDurationMin === mins
                       ? 'bg-blue-800 text-white border-blue-800'
                       : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
                   }`}
                 >
-                  {mins}
+                  {formatAnesthesiaDuration(mins)}
                 </button>
               ))}
             </div>

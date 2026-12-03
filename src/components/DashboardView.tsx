@@ -1,23 +1,40 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Clock, Download, FilePlus2, Printer, RotateCcw } from 'lucide-react';
 import {
-  AnesthesiaDurationGroupKey,
+  Ban,
+  Calendar,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Download,
+  FilePlus2,
+  Printer,
+  RotateCcw,
+} from 'lucide-react';
+import {
+  ANESTHESIA_DURATION_BRACKETS,
+  AnesthesiaDurationBracketKey,
+  AnesthesiaDurationDetailGroupKey,
   AsaClass,
-  classifyAnesthesiaDurationGroup,
+  classifyAnesthesiaDurationBracket,
+  classifyAnesthesiaDurationDetailGroup,
   formatAnesthesiaDuration,
+  formatCancellationReasons,
   formatPostponementReasons,
   formatPreOpNotVisitedReasons,
   formatThaiDateBE,
+  formatThaiMonthYearLabel,
   generateAutoProblemEntries,
   getEffectiveEvaluationStatus,
   getEffectiveScheduleType,
   getRecordAnesthesiaDurationMinutes,
+  getRecordMonthKey,
   getTodayIsoDate,
   inferPatientGender,
   isPostOpEligible,
   isPostOpVisited,
   isPreOpDraftNotVisited,
   isPreOpVisited,
+  isSurgeryCancelled,
   isSurgeryPostponed,
   parseAgeInYears,
   POST_OP_ALL_COMPLICATIONS,
@@ -27,7 +44,9 @@ import {
   PRE_OP_NOT_VISITED_REASON_OPTIONS,
   PreAnestheticEvaluation,
   PreOpNotVisitedReasonKey,
+  SURGERY_CANCELLATION_REASON_OPTIONS,
   SURGERY_POSTPONEMENT_REASON_OPTIONS,
+  SurgeryCancellationReasonKey,
   SurgeryPostponementReasonKey,
 } from '../types/evaluation';
 import { exportEvaluationsCsv } from '../utils/exportReports';
@@ -41,16 +60,21 @@ import { DEFAULT_PRINTER_SETTINGS, loadPrinterSettings } from './PrinterModal';
 import {
   AgeBracketChart,
   AgeBracketItem,
+  AnesthesiaDurationBreakdownChart,
+  AnesthesiaDurationGroupStat,
   AsaElectiveEmergencyChart,
   AsaSplitRow,
   ComplicationHorizontalBarChart,
   ComplicationPhaseComparisonChart,
   DonutChart,
   DonutSegment,
+  MonthlyDashboardSummaryChart,
+  MonthlyDashboardSummaryRow,
   OperationBreakdownChart,
   OrganSystemChart,
   OutcomeHorizontalBarChart,
   SeverityLevelColumnChart,
+  SurgeryCancellationChart,
   SurgeryPostponementChart,
 } from './DashboardCharts';
 import { VisitCoverageSection } from './VisitCoverageSection';
@@ -192,6 +216,7 @@ export function DashboardView({
   onSelectRecordPostOp,
   isLoading,
 }: DashboardViewProps) {
+  const [monthFilter, setMonthFilter] = useState<string>('ALL');
   const [scheduleFilter, setScheduleFilter] = useState<'ALL' | 'elective' | 'emergency'>('ALL');
   const [wardFilter, setWardFilter] = useState<string>('ALL');
   const [operationFilter, setOperationFilter] = useState<string>('ALL');
@@ -206,6 +231,8 @@ export function DashboardView({
   );
   const [showAllPostponedList, setShowAllPostponedList] = useState<boolean>(false);
   const [showAllNotVisitedList, setShowAllNotVisitedList] = useState<boolean>(false);
+  const [showAllCancelledList, setShowAllCancelledList] = useState<boolean>(false);
+  const [cancelledReasonFilter, setCancelledReasonFilter] = useState<string | null>(null);
   const [showAllPeriComplications, setShowAllPeriComplications] = useState<boolean>(false);
   const [showAllPostComplications, setShowAllPostComplications] = useState<boolean>(false);
   const [operationSortBy, setOperationSortBy] = useState<'count' | 'risk'>('count');
@@ -235,13 +262,23 @@ export function DashboardView({
     });
   };
 
+  // Cancelled cases are strictly separated so they are never counted in procedures or clinical metrics
+  const activeRecords = useMemo(
+    () => records.filter((r) => !isSurgeryCancelled(r)),
+    [records],
+  );
+  const cancelledRecordsAll = useMemo(
+    () => records.filter((r) => isSurgeryCancelled(r)),
+    [records],
+  );
+
   const riskById = useMemo(() => {
     const map = new Map<string, CaseRiskProfile>();
-    records.forEach((r) => {
+    activeRecords.forEach((r) => {
       map.set(r.id, computeCaseRiskProfile(r));
     });
     return map;
-  }, [records]);
+  }, [activeRecords]);
 
   const wards = useMemo(() => {
     const set = new Set<string>([...wardOptions, 'อื่นๆ']);
@@ -261,7 +298,7 @@ export function DashboardView({
       string,
       { key: string; labelCounts: Map<string, number>; count: number; maxRisk: number }
     >();
-    records.forEach((r) => {
+    activeRecords.forEach((r) => {
       const cleanedLabel = r.operation.trim().replace(/\s+/g, ' ');
       if (!cleanedLabel) return;
       const normKey = normalizeOperationKey(cleanedLabel);
@@ -298,14 +335,15 @@ export function DashboardView({
           b.maxRisk - a.maxRisk ||
           a.label.localeCompare(b.label, 'th'),
       );
-  }, [records, riskById]);
+  }, [activeRecords, riskById]);
 
   const hasUnspecifiedOperation = useMemo(
-    () => records.some((r) => !r.operation.trim()),
-    [records],
+    () => activeRecords.some((r) => !r.operation.trim()),
+    [activeRecords],
   );
 
   const hasActiveFilters =
+    monthFilter !== 'ALL' ||
     scheduleFilter !== 'ALL' ||
     wardFilter !== 'ALL' ||
     operationFilter !== 'ALL' ||
@@ -313,9 +351,11 @@ export function DashboardView({
     complicationFilter !== null ||
     postponementFilter !== null ||
     notVisitedFilter !== null ||
-    organSystemFilter !== null;
+    organSystemFilter !== null ||
+    cancelledReasonFilter !== null;
 
   const resetFilters = () => {
+    setMonthFilter('ALL');
     setScheduleFilter('ALL');
     setWardFilter('ALL');
     setOperationFilter('ALL');
@@ -324,10 +364,11 @@ export function DashboardView({
     setPostponementFilter(null);
     setNotVisitedFilter(null);
     setOrganSystemFilter(null);
+    setCancelledReasonFilter(null);
   };
 
-  const baseFilteredBeforeSchedule = useMemo(() => {
-    return records.filter((r) => {
+  const baseFilteredBeforeMonth = useMemo(() => {
+    return activeRecords.filter((r) => {
       const wardVal = r.ward.trim();
       if (wardFilter === UNSPECIFIED_KEY) {
         if (wardVal !== '') return false;
@@ -345,7 +386,247 @@ export function DashboardView({
       if (asaFilter !== 'ALL' && r.asaClass !== asaFilter) return false;
       return true;
     });
-  }, [records, wardFilter, operationFilter, asaFilter]);
+  }, [activeRecords, wardFilter, operationFilter, asaFilter]);
+
+  const cancelledScopedBeforeMonth = useMemo(() => {
+    return cancelledRecordsAll.filter((r) => {
+      const wardVal = r.ward.trim();
+      if (wardFilter === UNSPECIFIED_KEY) {
+        if (wardVal !== '') return false;
+      } else if (wardFilter !== 'ALL' && wardVal !== wardFilter) {
+        return false;
+      }
+      if (scheduleFilter !== 'ALL' && getEffectiveScheduleType(r) !== scheduleFilter) {
+        return false;
+      }
+      return true;
+    });
+  }, [cancelledRecordsAll, wardFilter, scheduleFilter]);
+
+  const cancellationSummary = useMemo(() => {
+    const scoped =
+      monthFilter === 'ALL'
+        ? cancelledScopedBeforeMonth
+        : cancelledScopedBeforeMonth.filter((r) => getRecordMonthKey(r) === monthFilter);
+
+    const reasonMap = new Map<
+      SurgeryCancellationReasonKey | typeof UNSPECIFIED_REASON_KEY,
+      {
+        key: SurgeryCancellationReasonKey | typeof UNSPECIFIED_REASON_KEY;
+        label: string;
+        shortLabel: string;
+        count: number;
+        sampleDetails: string[];
+      }
+    >();
+    for (const opt of SURGERY_CANCELLATION_REASON_OPTIONS) {
+      reasonMap.set(opt.key, {
+        key: opt.key,
+        label: opt.label,
+        shortLabel: opt.shortLabel,
+        count: 0,
+        sampleDetails: [],
+      });
+    }
+
+    let unspecifiedCount = 0;
+    scoped.forEach((r) => {
+      const sp = r.formData?.surgeryPostponement;
+      const reasons = Array.isArray(sp?.cancelReasons) ? sp.cancelReasons : [];
+      if (reasons.length === 0) {
+        unspecifiedCount += 1;
+      } else {
+        reasons.forEach((k) => {
+          const entry = reasonMap.get(k);
+          if (!entry) return;
+          entry.count += 1;
+          const detail = (sp?.cancelNote || '').trim();
+          if (detail && !entry.sampleDetails.includes(detail) && entry.sampleDetails.length < 3) {
+            entry.sampleDetails.push(detail);
+          }
+        });
+      }
+    });
+
+    const rankedReasons = Array.from(reasonMap.values())
+      .filter((item) => item.count > 0)
+      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'th'));
+
+    if (unspecifiedCount > 0) {
+      rankedReasons.push({
+        key: UNSPECIFIED_REASON_KEY,
+        label: 'ยังไม่ระบุเหตุผลที่ยกเลิก',
+        shortLabel: 'ยังไม่ระบุเหตุผล',
+        count: unspecifiedCount,
+        sampleDetails: [],
+      });
+    }
+
+    const sortedRecords = [...scoped].sort((a, b) =>
+      (b.dateOfOperation || '').localeCompare(a.dateOfOperation || ''),
+    );
+
+    const filteredCancelledRecords =
+      cancelledReasonFilter === null
+        ? sortedRecords
+        : sortedRecords.filter((r) => {
+            const reasons = Array.isArray(r.formData?.surgeryPostponement?.cancelReasons)
+              ? r.formData.surgeryPostponement.cancelReasons
+              : [];
+            if (cancelledReasonFilter === UNSPECIFIED_REASON_KEY) {
+              return reasons.length === 0;
+            }
+            return reasons.includes(cancelledReasonFilter as SurgeryCancellationReasonKey);
+          });
+
+    const activeReasonLabel =
+      cancelledReasonFilter === null
+        ? null
+        : rankedReasons.find((r) => r.key === cancelledReasonFilter)?.label ?? null;
+
+    return {
+      totalCancelled: scoped.length,
+      rankedReasons,
+      cancelledRecords: sortedRecords,
+      filteredCancelledRecords,
+      activeReasonLabel,
+    };
+  }, [cancelledScopedBeforeMonth, monthFilter, cancelledReasonFilter]);
+
+  const availableMonths = useMemo(() => {
+    const counts = new Map<string, number>();
+    baseFilteredBeforeMonth.forEach((r) => {
+      const mKey = getRecordMonthKey(r);
+      counts.set(mKey, (counts.get(mKey) || 0) + 1);
+    });
+    cancelledScopedBeforeMonth.forEach((r) => {
+      const mKey = getRecordMonthKey(r);
+      if (!counts.has(mKey)) counts.set(mKey, 0);
+    });
+    return Array.from(counts.entries())
+      .map(([monthKey, count]) => ({
+        monthKey,
+        count,
+        ...formatThaiMonthYearLabel(monthKey),
+      }))
+      .sort((a, b) => {
+        if (a.monthKey === 'UNDATED') return 1;
+        if (b.monthKey === 'UNDATED') return -1;
+        return b.monthKey.localeCompare(a.monthKey);
+      });
+  }, [baseFilteredBeforeMonth, cancelledScopedBeforeMonth]);
+
+  const monthlySummaryRows = useMemo<MonthlyDashboardSummaryRow[]>(() => {
+    const todayIso = getTodayIsoDate();
+    const scoped =
+      scheduleFilter === 'ALL'
+        ? baseFilteredBeforeMonth
+        : baseFilteredBeforeMonth.filter(
+            (r) => getEffectiveScheduleType(r) === scheduleFilter,
+          );
+
+    const map = new Map<
+      string,
+      {
+        total: number;
+        electiveCount: number;
+        emergencyCount: number;
+        preOpVisited: number;
+        postOpDone: number;
+        postOpTarget: number;
+        highRiskAsa: number;
+        difficultAirway: number;
+        complications: number;
+        postponed: number;
+        cancelledCount: number;
+        timedCases: number;
+        totalMinutes: number;
+      }
+    >();
+
+    const getOrCreateEntry = (mKey: string) => {
+      const existing = map.get(mKey);
+      if (existing) return existing;
+      const fresh = {
+        total: 0,
+        electiveCount: 0,
+        emergencyCount: 0,
+        preOpVisited: 0,
+        postOpDone: 0,
+        postOpTarget: 0,
+        highRiskAsa: 0,
+        difficultAirway: 0,
+        complications: 0,
+        postponed: 0,
+        cancelledCount: 0,
+        timedCases: 0,
+        totalMinutes: 0,
+      };
+      map.set(mKey, fresh);
+      return fresh;
+    };
+
+    scoped.forEach((r) => {
+      const mKey = getRecordMonthKey(r);
+      const entry = getOrCreateEntry(mKey);
+      entry.total += 1;
+      if (getEffectiveScheduleType(r) === 'emergency') {
+        entry.emergencyCount += 1;
+      } else {
+        entry.electiveCount += 1;
+      }
+      if (isPreOpVisited(r)) entry.preOpVisited += 1;
+      if (isPostOpVisited(r)) entry.postOpDone += 1;
+      if (isPostOpEligible(r, todayIso)) entry.postOpTarget += 1;
+      if (['III', 'IV', 'V', 'VI'].includes(r.asaClass)) entry.highRiskAsa += 1;
+      if (r.expectedDifficultAirway) entry.difficultAirway += 1;
+      if (r.hasComplication) entry.complications += 1;
+      if (isSurgeryPostponed(r)) entry.postponed += 1;
+      const durMin = getRecordAnesthesiaDurationMinutes(r.formData?.postAnesthesia);
+      if (durMin !== null) {
+        entry.timedCases += 1;
+        entry.totalMinutes += durMin;
+      }
+    });
+
+    cancelledScopedBeforeMonth.forEach((r) => {
+      const mKey = getRecordMonthKey(r);
+      const entry = getOrCreateEntry(mKey);
+      entry.cancelledCount += 1;
+    });
+
+    return Array.from(map.entries()).map(([monthKey, v]) => {
+      const labels = formatThaiMonthYearLabel(monthKey);
+      return {
+        monthKey,
+        shortLabel: labels.shortLabel,
+        fullLabel: labels.fullLabel,
+        yearCe: labels.yearCe,
+        total: v.total,
+        electiveCount: v.electiveCount,
+        emergencyCount: v.emergencyCount,
+        preOpVisited: v.preOpVisited,
+        preOpPct: v.total > 0 ? Math.round((v.preOpVisited / v.total) * 1000) / 10 : 0,
+        postOpDone: v.postOpDone,
+        postOpTarget: v.postOpTarget,
+        postOpPct:
+          v.postOpTarget > 0 ? Math.round((v.postOpDone / v.postOpTarget) * 1000) / 10 : 0,
+        highRiskAsa: v.highRiskAsa,
+        difficultAirway: v.difficultAirway,
+        complications: v.complications,
+        postponed: v.postponed,
+        cancelledCount: v.cancelledCount,
+        timedCases: v.timedCases,
+        avgAnesthesiaMinutes:
+          v.timedCases > 0 ? Math.round(v.totalMinutes / v.timedCases) : null,
+      };
+    });
+  }, [baseFilteredBeforeMonth, cancelledScopedBeforeMonth, scheduleFilter]);
+
+  const baseFilteredBeforeSchedule = useMemo(() => {
+    if (monthFilter === 'ALL') return baseFilteredBeforeMonth;
+    return baseFilteredBeforeMonth.filter((r) => getRecordMonthKey(r) === monthFilter);
+  }, [baseFilteredBeforeMonth, monthFilter]);
 
   const baseFiltered = useMemo(() => {
     if (scheduleFilter === 'ALL') return baseFilteredBeforeSchedule;
@@ -469,11 +750,11 @@ export function DashboardView({
 
       if (postponementFilter) {
         const sp = r.formData?.surgeryPostponement;
-        if (!sp?.isPostponed) return false;
+        if (!isSurgeryPostponed(r)) return false;
         if (postponementFilter === UNSPECIFIED_REASON_KEY) {
-          if ((sp.reasons ?? []).length > 0) return false;
+          if ((sp?.reasons ?? []).length > 0) return false;
         } else if (postponementFilter !== 'ALL_POSTPONED') {
-          if (!(sp.reasons ?? []).includes(postponementFilter)) return false;
+          if (!(sp?.reasons ?? []).includes(postponementFilter)) return false;
         }
       }
 
@@ -575,11 +856,11 @@ export function DashboardView({
       };
     });
 
-    // Anesthetic Technique: primary mutually exclusive GA, RA, GA+RA, MAC + sub-methods
-    const anesthesiaCategory = {
-      GA: 0,
-      RA: 0,
-      GA_RA: 0,
+    // Anesthetic Technique: 4 mutually exclusive groups (1. GA & GA+RA, 2. RA & RA+PNB, 3. PNB, 4. MAC) + sub-methods
+    const anesthesiaCategory: Record<AnesthesiaDurationDetailGroupKey | 'Unspecified', number> = {
+      GA_GA_RA: 0,
+      RA_RA_PNB: 0,
+      PNB: 0,
       MAC: 0,
       Unspecified: 0,
     };
@@ -588,60 +869,55 @@ export function DashboardView({
       GA_LMA: 0,
       GA_TIVA_Mask: 0,
       RA_Spinal: 0,
-      RA_Epidural_Nerve: 0,
+      RA_Epidural: 0,
+      PNB_NerveBlock: 0,
       MAC: 0,
     };
+    const createDurationGroupAcc = () => ({
+      totalGroupCases: 0,
+      timedCases: 0,
+      totalMinutes: 0,
+      minMinutes: null as number | null,
+      maxMinutes: null as number | null,
+      brackets: {
+        lt_1_5: { count: 0, totalMinutes: 0 },
+        '1_5_to_2_5': { count: 0, totalMinutes: 0 },
+        '2_5_to_3_5': { count: 0, totalMinutes: 0 },
+        gt_3_5: { count: 0, totalMinutes: 0 },
+      } as Record<AnesthesiaDurationBracketKey, { count: number; totalMinutes: number }>,
+    });
+
     const durationAcc: Record<
-      AnesthesiaDurationGroupKey,
-      {
-        totalGroupCases: number;
-        timedCases: number;
-        totalMinutes: number;
-        minMinutes: number | null;
-        maxMinutes: number | null;
-      }
+      AnesthesiaDurationDetailGroupKey,
+      ReturnType<typeof createDurationGroupAcc>
     > = {
-      GA: { totalGroupCases: 0, timedCases: 0, totalMinutes: 0, minMinutes: null, maxMinutes: null },
-      'GA+RA': { totalGroupCases: 0, timedCases: 0, totalMinutes: 0, minMinutes: null, maxMinutes: null },
-      PNB_RA: { totalGroupCases: 0, timedCases: 0, totalMinutes: 0, minMinutes: null, maxMinutes: null },
+      GA_GA_RA: createDurationGroupAcc(),
+      RA_RA_PNB: createDurationGroupAcc(),
+      PNB: createDurationGroupAcc(),
+      MAC: createDurationGroupAcc(),
     };
     let overallTimedCases = 0;
     let overallTimedMinutes = 0;
+    const pnbTextRegex =
+      /\bpnb\b|nerve\s*block|brachial|femoral|sciatic|interscalene|supraclavicular|infraclavicular|axillary|popliteal|adductor|tap\s*block|peng|fascia\s*iliaca|ankle\s*block|wrist\s*block/i;
 
     filtered.forEach((r) => {
       const ap = r.formData.anestheticPlan;
       const gaOtherText = (ap.gaOther || '').trim();
       const raOtherText = (ap.raOther || '').trim();
-      const gaOtherIsOnlyMac = /^mac$/i.test(gaOtherText);
-      const raOtherIsOnlyMac = /^mac$/i.test(raOtherText);
-      const hasGa =
-        Boolean(ap.gaSelected) ||
-        ap.gaMethods.length > 0 ||
-        (Boolean(gaOtherText) && !gaOtherIsOnlyMac);
-      const hasRa =
-        Boolean(ap.raSelected) ||
-        ap.raMethods.length > 0 ||
-        (Boolean(raOtherText) && !raOtherIsOnlyMac);
       const hasMac =
         Boolean(ap.macSelected) ||
         r.anesthesiaType === 'MAC' ||
         /\bmac\b/i.test(gaOtherText) ||
         /\bmac\b/i.test(raOtherText);
+      const hasPnb =
+        ap.raMethods.includes('Nerve block') ||
+        pnbTextRegex.test(raOtherText) ||
+        pnbTextRegex.test(gaOtherText);
 
-      if (hasGa && hasRa) {
-        anesthesiaCategory.GA_RA += 1;
-      } else if (hasGa) {
-        anesthesiaCategory.GA += 1;
-      } else if (hasRa) {
-        anesthesiaCategory.RA += 1;
-      } else if (hasMac) {
-        anesthesiaCategory.MAC += 1;
-      } else if (r.anesthesiaType === 'GA+RA') {
-        anesthesiaCategory.GA_RA += 1;
-      } else if (r.anesthesiaType === 'GA') {
-        anesthesiaCategory.GA += 1;
-      } else if (r.anesthesiaType === 'RA') {
-        anesthesiaCategory.RA += 1;
+      const durGroup = classifyAnesthesiaDurationDetailGroup(r);
+      if (durGroup) {
+        anesthesiaCategory[durGroup] += 1;
       } else {
         anesthesiaCategory.Unspecified += 1;
       }
@@ -652,9 +928,8 @@ export function DashboardView({
         planCounts.GA_TIVA_Mask += 1;
       }
       if (ap.raMethods.includes('Spinal block')) planCounts.RA_Spinal += 1;
-      if (ap.raMethods.includes('Epidural') || ap.raMethods.includes('Nerve block')) {
-        planCounts.RA_Epidural_Nerve += 1;
-      }
+      if (ap.raMethods.includes('Epidural')) planCounts.RA_Epidural += 1;
+      if (hasPnb) planCounts.PNB_NerveBlock += 1;
       if (hasMac) planCounts.MAC += 1;
 
       const durMin = getRecordAnesthesiaDurationMinutes(r.formData?.postAnesthesia);
@@ -662,7 +937,6 @@ export function DashboardView({
         overallTimedCases += 1;
         overallTimedMinutes += durMin;
       }
-      const durGroup = classifyAnesthesiaDurationGroup(r);
       if (durGroup) {
         const b = durationAcc[durGroup];
         b.totalGroupCases += 1;
@@ -671,39 +945,62 @@ export function DashboardView({
           b.totalMinutes += durMin;
           b.minMinutes = b.minMinutes === null ? durMin : Math.min(b.minMinutes, durMin);
           b.maxMinutes = b.maxMinutes === null ? durMin : Math.max(b.maxMinutes, durMin);
+          const brKey = classifyAnesthesiaDurationBracket(durMin);
+          if (brKey) {
+            b.brackets[brKey].count += 1;
+            b.brackets[brKey].totalMinutes += durMin;
+          }
         }
       }
     });
+
+    const durationGroupMeta: Array<{
+      key: AnesthesiaDurationDetailGroupKey;
+      label: string;
+      shortLabel: string;
+      subtitle: string;
+      accentColor: string;
+      badgeClass: string;
+    }> = [
+      {
+        key: 'GA_GA_RA',
+        label: '1. GA & GA+RA',
+        shortLabel: 'GA & GA+RA',
+        subtitle: 'GA อย่างเดียว และ GA ร่วมกับ RA / PNB',
+        accentColor: '#72b1e4',
+        badgeClass: 'bg-pblue-50 border-pblue-200 text-pblue-800',
+      },
+      {
+        key: 'RA_RA_PNB',
+        label: '2. RA & RA+PNB',
+        shortLabel: 'RA & RA+PNB',
+        subtitle: 'Spinal / Epidural และ RA ร่วมกับ PNB',
+        accentColor: '#75c69f',
+        badgeClass: 'bg-pgreen-50 border-pgreen-200 text-pgreen-800',
+      },
+      {
+        key: 'PNB',
+        label: '3. PNB',
+        shortLabel: 'PNB',
+        subtitle: 'Peripheral Nerve Block อย่างเดียว',
+        accentColor: '#e4be5b',
+        badgeClass: 'bg-pyellow-50 border-pyellow-200 text-pyellow-800',
+      },
+      {
+        key: 'MAC',
+        label: '4. MAC',
+        shortLabel: 'MAC',
+        subtitle: 'Monitored Anesthesia Care',
+        accentColor: '#e898ba',
+        badgeClass: 'bg-ppink-50 border-ppink-200 text-ppink-800',
+      },
+    ];
 
     const anesthesiaDurationStats = {
       overallTimedCases,
       overallAvgMinutes:
         overallTimedCases > 0 ? Math.round(overallTimedMinutes / overallTimedCases) : null,
-      groups: (
-        [
-          {
-            key: 'GA' as const,
-            label: 'GA',
-            subtitle: 'General Anesthesia อย่างเดียว',
-            barColor: 'bg-pblue-500',
-            badgeClass: 'bg-pblue-50 border-pblue-200 text-pblue-800',
-          },
-          {
-            key: 'GA+RA' as const,
-            label: 'GA + RA',
-            subtitle: 'GA ร่วมกับ Regional Anesthesia',
-            barColor: 'bg-pyellow-500',
-            badgeClass: 'bg-pyellow-50 border-pyellow-200 text-pyellow-800',
-          },
-          {
-            key: 'PNB_RA' as const,
-            label: 'PNB or RA',
-            subtitle: 'Spinal / Epidural / Nerve Block',
-            barColor: 'bg-pgreen-500',
-            badgeClass: 'bg-pgreen-50 border-pgreen-200 text-pgreen-800',
-          },
-        ] as const
-      ).map((meta) => {
+      groups: durationGroupMeta.map((meta): AnesthesiaDurationGroupStat => {
         const b = durationAcc[meta.key];
         return {
           ...meta,
@@ -712,15 +1009,24 @@ export function DashboardView({
           avgMinutes: b.timedCases > 0 ? Math.round(b.totalMinutes / b.timedCases) : null,
           minMinutes: b.minMinutes,
           maxMinutes: b.maxMinutes,
+          brackets: ANESTHESIA_DURATION_BRACKETS.map((br) => {
+            const brAcc = b.brackets[br.key];
+            return {
+              ...br,
+              count: brAcc.count,
+              avgMinutes:
+                brAcc.count > 0 ? Math.round(brAcc.totalMinutes / brAcc.count) : null,
+            };
+          }),
         };
       }),
     };
 
     const anesthesiaDonutSegments: DonutSegment[] = [
-      { key: 'GA', label: 'GA (อย่างเดียว)', value: anesthesiaCategory.GA, color: '#72b1e4' },
-      { key: 'RA', label: 'RA (อย่างเดียว)', value: anesthesiaCategory.RA, color: '#75c69f' },
-      { key: 'GA_RA', label: 'GA + RA (ร่วมกัน)', value: anesthesiaCategory.GA_RA, color: '#e4be5b' },
-      { key: 'MAC', label: 'MAC', value: anesthesiaCategory.MAC, color: '#e898ba' },
+      { key: 'GA_GA_RA', label: '1. GA & GA+RA', value: anesthesiaCategory.GA_GA_RA, color: '#72b1e4' },
+      { key: 'RA_RA_PNB', label: '2. RA & RA+PNB', value: anesthesiaCategory.RA_RA_PNB, color: '#75c69f' },
+      { key: 'PNB', label: '3. PNB', value: anesthesiaCategory.PNB, color: '#e4be5b' },
+      { key: 'MAC', label: '4. MAC', value: anesthesiaCategory.MAC, color: '#e898ba' },
     ];
     if (anesthesiaCategory.Unspecified > 0) {
       anesthesiaDonutSegments.push({
@@ -1094,7 +1400,7 @@ export function DashboardView({
 
       baseFiltered.forEach((r) => {
         const sp = r.formData?.surgeryPostponement;
-        if (!sp?.isPostponed) return;
+        if (!isSurgeryPostponed(r) || !sp) return;
         postponedRecords.push(r);
         const reasons = Array.isArray(sp.reasons) ? sp.reasons : [];
         if (reasons.length === 0) {
@@ -1312,6 +1618,68 @@ export function DashboardView({
       {/* Filter & Export Bar */}
       <div className="no-print bg-white border border-pborder rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
+          {/* Monthly Filter Selector */}
+          {(() => {
+            const datedMonths = availableMonths.filter((m) => m.monthKey !== 'UNDATED');
+            const currentIdx = datedMonths.findIndex((m) => m.monthKey === monthFilter);
+            const canGoPrev =
+              datedMonths.length > 0 &&
+              (monthFilter === 'ALL' || (currentIdx !== -1 && currentIdx < datedMonths.length - 1));
+            const canGoNext =
+              datedMonths.length > 0 && monthFilter !== 'ALL' && currentIdx > 0;
+            return (
+              <div className="inline-flex items-center gap-1 text-xs">
+                <span className="inline-flex items-center gap-1 font-medium text-slate-600 whitespace-nowrap">
+                  <Calendar className="w-3.5 h-3.5 text-pblue-600" />
+                  เดือน
+                </span>
+                <button
+                  type="button"
+                  disabled={!canGoPrev}
+                  onClick={() => {
+                    if (monthFilter === 'ALL' && datedMonths.length > 0) {
+                      setMonthFilter(datedMonths[0].monthKey);
+                    } else if (currentIdx !== -1 && currentIdx + 1 < datedMonths.length) {
+                      setMonthFilter(datedMonths[currentIdx + 1].monthKey);
+                    }
+                  }}
+                  title="เดือนก่อนหน้า"
+                  className="p-1 rounded-md border border-pborder bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-35 disabled:cursor-not-allowed"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <select
+                  aria-label="เลือกเดือนสรุปผลแดชบอร์ด"
+                  value={monthFilter}
+                  onChange={(e) => setMonthFilter(e.target.value)}
+                  className="bg-white border border-pborder rounded-lg px-2.5 py-1.5 text-xs font-medium text-[#243040] focus:outline-none focus:border-pblue-400"
+                >
+                  <option value="ALL">
+                    ทุกเดือน ({baseFilteredBeforeMonth.length} ราย)
+                  </option>
+                  {availableMonths.map((m) => (
+                    <option key={m.monthKey} value={m.monthKey}>
+                      {m.fullLabel} ({m.count} ราย)
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={!canGoNext}
+                  onClick={() => {
+                    if (currentIdx > 0) {
+                      setMonthFilter(datedMonths[currentIdx - 1].monthKey);
+                    }
+                  }}
+                  title="เดือนถัดไป"
+                  className="p-1 rounded-md border border-pborder bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-35 disabled:cursor-not-allowed"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            );
+          })()}
+
           <div className="inline-flex items-center rounded-lg border border-pborder bg-slate-50 p-0.5 text-xs">
             {(
               [
@@ -1516,18 +1884,54 @@ export function DashboardView({
         </div>
 
         <div className="bg-gradient-to-br from-pyellow-50/85 to-prose-50/75 border border-pyellow-200 rounded-xl p-4">
-          <div className="text-xs font-medium text-prose-800/90">เลื่อนผ่าตัด / ไม่ได้เยี่ยม Pre-op</div>
-          <div className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-pyellow-800">
-            {stats.postponementSummary.totalPostponed}
-            <span className="text-sm font-normal text-slate-500">
-              {' '}
-              / {stats.preOpDraftSummary.notVisitedCount}
+          <div className="text-xs font-medium text-prose-800/90">เลื่อนผ่าตัด / ยกเลิกผ่าตัด</div>
+          <div className="mt-1.5 flex items-baseline gap-1.5 font-mono tabular-nums">
+            <span className="text-2xl font-bold text-pyellow-800">
+              {stats.postponementSummary.totalPostponed}
             </span>
+            <span className="text-sm text-slate-400">/</span>
+            <span className="text-2xl font-bold text-rose-700">
+              {cancellationSummary.totalCancelled}
+            </span>
+            <span className="text-xs text-slate-500">ราย</span>
           </div>
           <div className="mt-1 text-xs text-slate-600 tabular-nums">
-            เลื่อน {stats.postponementSummary.ratePct}% · ฉบับร่าง {stats.preOpDraftSummary.totalDrafts} ราย
+            เลื่อน {stats.postponementSummary.ratePct}% · ไม่ได้เยี่ยม Pre{' '}
+            {stats.preOpDraftSummary.notVisitedCount} · ร่าง {stats.preOpDraftSummary.totalDrafts}
           </div>
         </div>
+      </div>
+
+      {/* Monthly Dashboard Summary (Chart + Monthly Table) */}
+      <div className="bg-white border border-pborder rounded-xl p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-slate-100">
+          <div className="flex items-start gap-2.5">
+            <div className="p-2 rounded-lg bg-pblue-50 border border-pblue-100 text-pblue-700 shrink-0">
+              <Calendar className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="text-sm font-semibold text-[#243040]">
+                สรุปข้อมูลแดชบอร์ดรายเดือน (Monthly Summary)
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                สรุปจำนวนผู้ป่วย Elective / Emergency · อัตราเยี่ยม Pre-op &amp; Post-op · กลุ่มเสี่ยง · ภาวะแทรกซ้อน · เลื่อนผ่าตัด และเวลาเฉลี่ยรายเดือน
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 text-xs font-mono tabular-nums text-slate-600">
+            <span>
+              {monthFilter === 'ALL'
+                ? `รวม ${monthlySummaryRows.length} เดือน`
+                : `กำลังแสดง: ${formatThaiMonthYearLabel(monthFilter).fullLabel}`}
+            </span>
+          </div>
+        </div>
+
+        <MonthlyDashboardSummaryChart
+          rows={monthlySummaryRows}
+          activeMonth={monthFilter}
+          onSelectMonth={setMonthFilter}
+        />
       </div>
 
       {/* Pre-op Forms Split: Elective vs Emergency */}
@@ -1976,6 +2380,132 @@ export function DashboardView({
         </div>
       </div>
 
+      {/* Dedicated Surgery Cancellation Total Section (Strictly isolated from procedure & clinical counts) */}
+      <div className="bg-white border border-rose-200/90 rounded-xl p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-rose-100">
+          <div className="flex items-start gap-2.5">
+            <div className="p-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 shrink-0">
+              <Ban className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="text-sm font-semibold text-rose-950">
+                สรุปยอดยกเลิกผ่าตัด (Surgery Cancellation)
+              </h3>
+              <p className="text-xs text-slate-600 mt-0.5">
+                เก็บเป็นยอดยกเลิกผ่าตัดเท่านั้น — <strong className="text-rose-800">ไม่นำไปนับรวม</strong>ในจำนวนหัตถการ สถิติวิสัญญี หรือตัวหารการเยี่ยม Post-op
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-rose-50 border border-rose-200 font-mono tabular-nums shrink-0">
+              <span className="text-xs font-sans font-medium text-rose-800">ยอดยกเลิกผ่าตัดรวม</span>
+              <span className="text-lg font-bold text-rose-700">
+                {cancellationSummary.totalCancelled}
+              </span>
+              <span className="text-xs font-sans text-rose-800">ราย</span>
+            </div>
+            {cancelledReasonFilter && (
+              <button
+                type="button"
+                onClick={() => setCancelledReasonFilter(null)}
+                className="no-print text-xs font-medium text-rose-800 hover:underline whitespace-nowrap"
+              >
+                ล้างกรอง
+              </button>
+            )}
+          </div>
+        </div>
+
+        {cancellationSummary.totalCancelled === 0 ? (
+          <div className="py-6 px-4 text-center border border-dashed border-rose-200/70 rounded-lg bg-rose-50/30 space-y-1">
+            <p className="text-xs font-medium text-slate-700">
+              ยังไม่มีรายการยกเลิกผ่าตัดในช่วงข้อมูลที่เลือก
+            </p>
+            <p className="text-[11px] text-slate-500">
+              หากผู้ป่วยยกเลิกผ่าตัด ให้ติ๊กช่อง &ldquo;ยกเลิกผ่าตัด&rdquo; ในแบบฟอร์ม Pre-op ระบบจะแยกนับเฉพาะยอดยกเลิกที่นี่โดยอัตโนมัติ
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {/* Interactive Reason Chart (Bar + Donut) */}
+            <div className="lg:col-span-7">
+              <SurgeryCancellationChart
+                reasons={cancellationSummary.rankedReasons}
+                totalCancelled={cancellationSummary.totalCancelled}
+                selectedReasonKey={cancelledReasonFilter}
+                onSelectReason={setCancelledReasonFilter}
+              />
+            </div>
+
+            {/* Cancelled Cases List */}
+            <div className="lg:col-span-5 border-t lg:border-t-0 lg:border-l border-slate-100 pt-3 lg:pt-0 lg:pl-5 space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-slate-600">
+                <span className="min-w-0 truncate">
+                  {cancellationSummary.activeReasonLabel
+                    ? `เฉพาะ: ${cancellationSummary.activeReasonLabel} (${cancellationSummary.filteredCancelledRecords.length})`
+                    : `รายชื่อผู้ป่วยที่ยกเลิกผ่าตัด (${cancellationSummary.filteredCancelledRecords.length} ราย)`}
+                </span>
+                {cancellationSummary.filteredCancelledRecords.length > 5 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllCancelledList((prev) => !prev)}
+                    className="no-print text-blue-800 hover:underline font-medium whitespace-nowrap shrink-0"
+                  >
+                    {showAllCancelledList
+                      ? 'แสดง 5 รายการแรก'
+                      : `ดูทั้งหมด (${cancellationSummary.filteredCancelledRecords.length} ราย)`}
+                  </button>
+                )}
+              </div>
+              {cancellationSummary.filteredCancelledRecords.length === 0 ? (
+                <div className="py-5 text-center text-xs text-slate-500">
+                  ไม่พบรายชื่อในเหตุผลที่เลือก
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100 max-h-64 overflow-y-auto pr-1">
+                  {(showAllCancelledList
+                    ? cancellationSummary.filteredCancelledRecords
+                    : cancellationSummary.filteredCancelledRecords.slice(0, 5)
+                  ).map((rec) => {
+                    const sp = rec.formData?.surgeryPostponement;
+                    const reasonStr = formatCancellationReasons(sp, true);
+                    return (
+                      <button
+                        key={`cancelled-rec-${rec.id}`}
+                        type="button"
+                        onClick={() => onSelectRecord(rec)}
+                        className="w-full py-2 px-2 -mx-2 rounded-md text-left hover:bg-rose-50/70 transition-colors flex flex-wrap items-baseline justify-between gap-2 text-xs"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <span className="font-mono tabular-nums text-slate-500 mr-1.5">
+                            {rec.hn || '—'}
+                          </span>
+                          <span className="font-semibold text-slate-900">{rec.patientName}</span>
+                          {rec.ward?.trim() && (
+                            <span className="ml-1.5 text-[11px] text-slate-500">
+                              ({rec.ward.trim()})
+                            </span>
+                          )}
+                          <div className="text-[11px] text-rose-800 truncate mt-0.5">
+                            {reasonStr || 'ยกเลิกผ่าตัด (ยังไม่ระบุเหตุผล)'}
+                          </div>
+                        </div>
+                        <span className="font-mono tabular-nums text-[11px] text-slate-600 whitespace-nowrap shrink-0">
+                          {rec.dateOfOperation
+                            ? formatThaiDateBE(rec.dateOfOperation)
+                            : 'ไม่ระบุวันผ่าตัด'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
       {/* Daily & Monthly Pre-op / Post-op Visit Completeness Tracker */}
       <VisitCoverageSection
         records={filtered}
@@ -1994,15 +2524,15 @@ export function DashboardView({
           onSelectAsa={setAsaFilter}
         />
 
-        {/* Anesthetic Plan Breakdown (GA / RA / GA+RA / MAC + Sub-methods) */}
+        {/* Anesthetic Plan Breakdown (1. GA & GA+RA · 2. RA & RA+PNB · 3. PNB · 4. MAC + Sub-methods) */}
         <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col gap-5">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <h3 className="text-sm font-semibold text-slate-900">
-                ประเภทการระงับความรู้สึก (GA / RA / GA+RA / MAC)
+                ยอดผู้ป่วยแยกตามเทคนิคระงับความรู้สึก
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                แยกเคสที่ใช้ GA อย่างเดียว, RA อย่างเดียว, GA+RA ร่วมกัน และ MAC
+                1. GA &amp; GA+RA · 2. RA &amp; RA+PNB · 3. PNB · 4. MAC
               </p>
             </div>
             <span className="text-xs font-mono tabular-nums text-slate-500 whitespace-nowrap">
@@ -2026,7 +2556,8 @@ export function DashboardView({
                 { label: 'GA — LMA', count: stats.planCounts.GA_LMA, color: 'bg-pblue-400' },
                 { label: 'GA — TIVA / Mask', count: stats.planCounts.GA_TIVA_Mask, color: 'bg-pblue-300' },
                 { label: 'RA — Spinal block', count: stats.planCounts.RA_Spinal, color: 'bg-pgreen-400' },
-                { label: 'RA — Epidural / Nerve', count: stats.planCounts.RA_Epidural_Nerve, color: 'bg-pgreen-300' },
+                { label: 'RA — Epidural', count: stats.planCounts.RA_Epidural, color: 'bg-pgreen-300' },
+                { label: 'PNB — Nerve block', count: stats.planCounts.PNB_NerveBlock, color: 'bg-pyellow-400' },
                 { label: 'MAC (Monitored Care)', count: stats.planCounts.MAC, color: 'bg-ppink-400' },
               ].map((item) => {
                 const pct = Math.round((item.count / maxPlan) * 100);
@@ -2053,7 +2584,7 @@ export function DashboardView({
         </div>
       </div>
 
-      {/* Average Anesthesia Duration by Technique (GA / GA + RA / PNB or RA) */}
+      {/* Anesthesia Duration & Count Breakdown (1. GA & GA+RA · 2. RA & RA+PNB · 3. PNB · 4. MAC + 4 Duration Brackets) */}
       <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-slate-100">
           <div className="flex items-start gap-2.5">
@@ -2062,17 +2593,17 @@ export function DashboardView({
             </div>
             <div>
               <h3 className="text-sm font-semibold text-slate-900">
-                ระยะเวลาการระงับความรู้สึกเฉลี่ย (แยกตาม GA · GA + RA · PNB or RA)
+                จำนวนรายและระยะเวลาการระงับความรู้สึกเฉลี่ย (1. GA &amp; GA+RA · 2. RA &amp; RA+PNB · 3. PNB · 4. MAC)
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                คำนวณจากช่องรวมเวลาระงับความรู้สึกที่บันทึกไว้ (ใต้สรุปผลทางคลินิกและหน้าทะเบียน)
+                แยกช่วงเวลาระงับความรู้สึก {'<'} 1.5 ชั่วโมง · 1.5–2.5 ชั่วโมง · 2.5–3.5 ชั่วโมง · {'>'} 3.5 ชั่วโมง พร้อมกราฟเปรียบเทียบ
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-3 text-xs font-mono tabular-nums text-slate-600">
             <span>
-              บันทึกเวลาแล้ว:{' '}
+              บันทึกเวลาทั้งหมด:{' '}
               <strong className="text-slate-900">
                 {stats.anesthesiaDurationStats.overallTimedCases}
               </strong>{' '}
@@ -2082,7 +2613,7 @@ export function DashboardView({
               <>
                 <span className="text-slate-300" aria-hidden="true">·</span>
                 <span>
-                  เฉลี่ยรวม:{' '}
+                  เฉลี่ยรวมทุกเทคนิค:{' '}
                   <strong className="text-pblue-800">
                     {formatAnesthesiaDuration(stats.anesthesiaDurationStats.overallAvgMinutes)}
                   </strong>{' '}
@@ -2095,73 +2626,12 @@ export function DashboardView({
           </div>
         </div>
 
-        {(() => {
-          const maxAvgMinutes = Math.max(
-            1,
-            ...stats.anesthesiaDurationStats.groups.map((g) => g.avgMinutes ?? 0),
-          );
-          return (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {stats.anesthesiaDurationStats.groups.map((grp) => {
-                const barPct =
-                  grp.avgMinutes !== null
-                    ? Math.round((grp.avgMinutes / maxAvgMinutes) * 100)
-                    : 0;
-                return (
-                  <div
-                    key={grp.key}
-                    className="rounded-xl border border-slate-200 bg-slate-50/50 p-4 flex flex-col justify-between gap-3"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded border text-xs font-bold ${grp.badgeClass}`}
-                        >
-                          {grp.label}
-                        </span>
-                        <div className="text-[11px] text-slate-500 mt-1">{grp.subtitle}</div>
-                      </div>
-                      <span className="text-[11px] font-mono tabular-nums text-slate-500 whitespace-nowrap">
-                        {grp.timedCases}/{grp.totalGroupCases} ราย
-                      </span>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      {grp.avgMinutes !== null ? (
-                        <div className="flex items-baseline justify-between gap-2">
-                          <span className="text-lg font-bold font-mono tabular-nums text-[#243040]">
-                            {formatAnesthesiaDuration(grp.avgMinutes)}
-                          </span>
-                          <span className="text-xs font-mono tabular-nums text-slate-500">
-                            เฉลี่ย {grp.avgMinutes} นาที
-                          </span>
-                        </div>
-                      ) : (
-                        <div className="text-xs text-slate-400 py-1">
-                          ยังไม่มีข้อมูลเวลาเริ่มต้น–สิ้นสุด
-                        </div>
-                      )}
-
-                      <div className="h-2 bg-slate-200/80 rounded-full overflow-hidden">
-                        <div
-                          className={`h-full rounded-full transition-all duration-300 ${grp.barColor}`}
-                          style={{ width: `${grp.avgMinutes !== null ? Math.max(5, barPct) : 0}%` }}
-                        />
-                      </div>
-
-                      {grp.minMinutes !== null && grp.maxMinutes !== null && (
-                        <div className="text-[11px] font-mono tabular-nums text-slate-500 pt-0.5">
-                          ช่วงเวลา: {formatAnesthesiaDuration(grp.minMinutes)} –{' '}
-                          {formatAnesthesiaDuration(grp.maxMinutes)}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          );
-        })()}
+        <AnesthesiaDurationBreakdownChart
+          groups={stats.anesthesiaDurationStats.groups}
+          overallTimedCases={stats.anesthesiaDurationStats.overallTimedCases}
+          overallAvgMinutes={stats.anesthesiaDurationStats.overallAvgMinutes}
+          totalCases={stats.total}
+        />
       </div>
 
       {/* Patient Demographics Row (Age Brackets & Gender) */}

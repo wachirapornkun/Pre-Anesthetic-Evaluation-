@@ -3,6 +3,7 @@ import {
   BLOOD_PREP_STATUS_OPTIONS,
   computeBloodGasPfRatio,
   CONSULT_TYPE_OPTIONS,
+  formatCancellationReasons,
   formatDrugAddictionDetail,
   formatDurationLabel,
   formatOxygenSupportSummary,
@@ -209,19 +210,26 @@ export function A4PrintSheet({ evaluation, previewMode = false }: A4PrintSheetPr
               )}
             </span>
           </div>
-          {fd.surgeryPostponement?.isPostponed && (
-            <div className="text-[10px] text-amber-950 bg-amber-50 border border-amber-300 px-1.5 py-0.5 rounded-xs">
-              <strong>เลื่อนวันผ่าตัด:</strong>{' '}
-              {fd.surgeryPostponement.originalDateOfOperation
-                ? `เดิม ${formatThaiDateBE(fd.surgeryPostponement.originalDateOfOperation)}`
-                : ''}
-              {fd.surgeryPostponement.postponedToDate
-                ? ` → ใหม่ ${formatThaiDateBE(fd.surgeryPostponement.postponedToDate)}`
-                : ' → ยังไม่ระบุวันใหม่'}
-              {formatPostponementReasons(fd.surgeryPostponement)
-                ? ` · เหตุผล: ${formatPostponementReasons(fd.surgeryPostponement)}`
-                : ''}
+          {fd.surgeryPostponement?.isCancelled ? (
+            <div className="text-[10px] text-rose-950 bg-rose-50 border border-rose-400 px-1.5 py-0.5 rounded-xs">
+              <strong>ยกเลิกผ่าตัด (ไม่นับรวมในสถิติหัตถการ):</strong>{' '}
+              {formatCancellationReasons(fd.surgeryPostponement) || 'ยังไม่ระบุเหตุผล'}
             </div>
+          ) : (
+            fd.surgeryPostponement?.isPostponed && (
+              <div className="text-[10px] text-amber-950 bg-amber-50 border border-amber-300 px-1.5 py-0.5 rounded-xs">
+                <strong>เลื่อนวันผ่าตัด:</strong>{' '}
+                {fd.surgeryPostponement.originalDateOfOperation
+                  ? `เดิม ${formatThaiDateBE(fd.surgeryPostponement.originalDateOfOperation)}`
+                  : ''}
+                {fd.surgeryPostponement.postponedToDate
+                  ? ` → ใหม่ ${formatThaiDateBE(fd.surgeryPostponement.postponedToDate)}`
+                  : ' → ยังไม่ระบุวันใหม่'}
+                {formatPostponementReasons(fd.surgeryPostponement)
+                  ? ` · เหตุผล: ${formatPostponementReasons(fd.surgeryPostponement)}`
+                  : ''}
+              </div>
+            )
           )}
           {fd.preOpNotVisited?.isNotVisited && (
             <div className="text-[10px] text-rose-950 bg-rose-50 border border-rose-300 px-1.5 py-0.5 rounded-xs">

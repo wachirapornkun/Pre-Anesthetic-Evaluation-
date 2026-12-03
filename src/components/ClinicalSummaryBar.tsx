@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Clock, RotateCcw, ShieldAlert } from 'lucide-react';
 import {
   classifyAnesthesiaDurationGroup,
@@ -14,6 +14,7 @@ import {
   getRecordAnesthesiaDurationMinutes,
   parseAnesthesiaDurationMinutes,
   PreAnestheticEvaluation,
+  splitAnesthesiaDurationMinutes,
 } from '../types/evaluation';
 
 interface ClinicalSummaryBarProps {
@@ -62,6 +63,53 @@ export function ClinicalSummaryBar({ evaluation, onChange }: ClinicalSummaryBarP
         },
       },
     });
+  };
+
+  const initialSplit = splitAnesthesiaDurationMinutes(anesthesiaDurationMin);
+  const [hoursInput, setHoursInput] = useState(initialSplit.hours);
+  const [minutesInput, setMinutesInput] = useState(initialSplit.minutes);
+  const lastEmittedTotalRef = useRef<number | null>(anesthesiaDurationMin);
+
+  useEffect(() => {
+    if (anesthesiaDurationMin !== lastEmittedTotalRef.current) {
+      const nextSplit = splitAnesthesiaDurationMinutes(anesthesiaDurationMin);
+      setHoursInput(nextSplit.hours);
+      setMinutesInput(nextSplit.minutes);
+      lastEmittedTotalRef.current = anesthesiaDurationMin;
+    }
+  }, [anesthesiaDurationMin, evaluation.id]);
+
+  const handleDurationPartsChange = (nextHoursRaw: string, nextMinutesRaw: string) => {
+    const cleanH = nextHoursRaw.replace(/\D/g, '').slice(0, 2);
+    const cleanM = nextMinutesRaw.replace(/\D/g, '').slice(0, 3);
+    setHoursInput(cleanH);
+    setMinutesInput(cleanM);
+
+    if (cleanH === '' && cleanM === '') {
+      lastEmittedTotalRef.current = null;
+      updateAnesthesiaDuration('');
+      return;
+    }
+    const hNum = cleanH === '' ? 0 : parseInt(cleanH, 10);
+    const mNum = cleanM === '' ? 0 : parseInt(cleanM, 10);
+    const total = Math.min(24 * 60, hNum * 60 + mNum);
+    lastEmittedTotalRef.current = total > 0 ? total : null;
+    updateAnesthesiaDuration(total > 0 ? String(total) : '');
+  };
+
+  const normalizeDurationPartsOnBlur = () => {
+    if (hoursInput === '' && minutesInput === '') return;
+    const hNum = hoursInput === '' ? 0 : parseInt(hoursInput, 10);
+    const mNum = minutesInput === '' ? 0 : parseInt(minutesInput, 10);
+    const total = Math.min(24 * 60, hNum * 60 + mNum);
+    if (total <= 0) {
+      setHoursInput('');
+      setMinutesInput('');
+      return;
+    }
+    const normalized = splitAnesthesiaDurationMinutes(total);
+    setHoursInput(normalized.hours);
+    setMinutesInput(normalized.minutes);
   };
   const postOpStatus = getPostOpVisitCompleteness(
     pa,
@@ -317,21 +365,39 @@ export function ClinicalSummaryBar({ evaluation, onChange }: ClinicalSummaryBarP
       </div>
 
       <div className="flex flex-wrap items-center gap-2.5">
-        <label className="inline-flex items-center gap-1.5 text-xs text-slate-700">
+        <div className="inline-flex flex-wrap items-center gap-1.5 text-xs text-slate-700">
           <span className="font-semibold text-slate-600">รวมเวลา</span>
-          <input
-            type="text"
-            inputMode="numeric"
-            maxLength={16}
-            aria-label="รวมเวลาระงับความรู้สึก (นาที)"
-            placeholder="เช่น 90 หรือ 1:30"
-            value={rawDurationValue}
-            disabled={!onChange}
-            onChange={(e) => updateAnesthesiaDuration(e.target.value)}
-            className="w-28 bg-white border border-pborder rounded-md px-2.5 py-1 text-xs font-mono tabular-nums text-[#243040] focus:outline-none focus:border-pblue-400"
-          />
-          <span className="text-xs font-medium text-slate-600">นาที</span>
-        </label>
+          <label className="inline-flex items-center gap-1">
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={2}
+              aria-label="ระยะเวลาระงับความรู้สึก (ชั่วโมง)"
+              placeholder="0"
+              value={hoursInput}
+              disabled={!onChange}
+              onChange={(e) => handleDurationPartsChange(e.target.value, minutesInput)}
+              onBlur={normalizeDurationPartsOnBlur}
+              className="w-14 bg-white border border-pborder rounded-md px-2 py-1 text-xs font-mono tabular-nums text-center text-[#243040] focus:outline-none focus:border-pblue-400"
+            />
+            <span className="text-xs font-medium text-slate-600">ชั่วโมง</span>
+          </label>
+          <label className="inline-flex items-center gap-1">
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={3}
+              aria-label="ระยะเวลาระงับความรู้สึก (นาที)"
+              placeholder="00"
+              value={minutesInput}
+              disabled={!onChange}
+              onChange={(e) => handleDurationPartsChange(hoursInput, e.target.value)}
+              onBlur={normalizeDurationPartsOnBlur}
+              className="w-14 bg-white border border-pborder rounded-md px-2 py-1 text-xs font-mono tabular-nums text-center text-[#243040] focus:outline-none focus:border-pblue-400"
+            />
+            <span className="text-xs font-medium text-slate-600">นาที</span>
+          </label>
+        </div>
 
         {anesthesiaDurationMin !== null ? (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-pblue-50 border border-pblue-200 text-xs font-mono tabular-nums font-bold text-pblue-800">
@@ -339,14 +405,19 @@ export function ClinicalSummaryBar({ evaluation, onChange }: ClinicalSummaryBarP
           </span>
         ) : (
           <span className="text-[11px] text-slate-400">
-            ระบุจำนวนนาที (หรือ ชม.:นาที เช่น 1:30) เพื่อใช้คำนวณเวลาเฉลี่ยบนแดชบอร์ด
+            ระบุเป็น ชั่วโมง และ นาที เพื่อใช้คำนวณเวลาเฉลี่ยบนแดชบอร์ด
           </span>
         )}
 
-        {rawDurationValue.trim() !== '' && onChange && (
+        {(hoursInput !== '' || minutesInput !== '' || rawDurationValue.trim() !== '') && onChange && (
           <button
             type="button"
-            onClick={() => updateAnesthesiaDuration('')}
+            onClick={() => {
+              setHoursInput('');
+              setMinutesInput('');
+              lastEmittedTotalRef.current = null;
+              updateAnesthesiaDuration('');
+            }}
             className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-500 hover:text-prose-700 hover:bg-prose-50 rounded-md transition-colors"
             title="ล้างเวลาระงับความรู้สึก"
           >

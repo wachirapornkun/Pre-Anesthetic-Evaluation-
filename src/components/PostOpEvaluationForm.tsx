@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -79,6 +79,14 @@ export function PostOpEvaluationForm({
     text: string;
   } | null>(null);
 
+  const latestValueRef = useRef<PreAnestheticEvaluation>(value);
+  latestValueRef.current = value;
+
+  const emitChange = (next: PreAnestheticEvaluation) => {
+    latestValueRef.current = next;
+    onChange(next);
+  };
+
   const fd = value.formData;
   const pa = fd.postAnesthesia;
   const pc: PostOpComplicationData = fd.postOpComplication ?? createEmptyPostOpComplication();
@@ -97,24 +105,32 @@ export function PostOpEvaluationForm({
     nextPc.postOpComplications.length > 0;
 
   const updatePostOpComp = (patch: Partial<PostOpComplicationData>) => {
-    const nextPc: PostOpComplicationData = { ...pc, ...patch };
-    onChange({
-      ...value,
-      hasComplication: computeHasComplication(pa, nextPc),
+    const cur = latestValueRef.current;
+    const curFd = cur.formData;
+    const curPa = curFd.postAnesthesia;
+    const curPc = curFd.postOpComplication ?? createEmptyPostOpComplication();
+    const nextPc: PostOpComplicationData = { ...curPc, ...patch };
+    emitChange({
+      ...cur,
+      hasComplication: computeHasComplication(curPa, nextPc),
       formData: {
-        ...fd,
+        ...curFd,
         postOpComplication: nextPc,
       },
     });
   };
 
   const updatePostAnesthesia = (patch: Partial<EvaluationFormData['postAnesthesia']>) => {
-    const nextPa = { ...pa, ...patch };
-    onChange({
-      ...value,
-      hasComplication: computeHasComplication(nextPa, pc),
+    const cur = latestValueRef.current;
+    const curFd = cur.formData;
+    const curPa = curFd.postAnesthesia;
+    const curPc = curFd.postOpComplication ?? createEmptyPostOpComplication();
+    const nextPa = { ...curPa, ...patch };
+    emitChange({
+      ...cur,
+      hasComplication: computeHasComplication(nextPa, curPc),
       formData: {
-        ...fd,
+        ...curFd,
         postAnesthesia: nextPa,
       },
     });
@@ -133,22 +149,26 @@ export function PostOpEvaluationForm({
     date?: string;
     time?: string;
   }) => {
+    const cur = latestValueRef.current;
+    const curFd = cur.formData;
+    const curPa = curFd.postAnesthesia;
+    const curPc = curFd.postOpComplication ?? createEmptyPostOpComplication();
     const nextPa = {
-      ...pa,
+      ...curPa,
       ...(patch.name !== undefined ? { visitBy: patch.name } : {}),
       ...(patch.date !== undefined ? { visitDate: patch.date } : {}),
     };
     const nextPc: PostOpComplicationData = {
-      ...pc,
+      ...curPc,
       ...(patch.name !== undefined ? { postOpRecorder: patch.name } : {}),
       ...(patch.date !== undefined ? { postOpDate: patch.date } : {}),
       ...(patch.time !== undefined ? { postOpTime: patch.time } : {}),
     };
-    onChange({
-      ...value,
+    emitChange({
+      ...cur,
       hasComplication: computeHasComplication(nextPa, nextPc),
       formData: {
-        ...fd,
+        ...curFd,
         postAnesthesia: nextPa,
         postOpComplication: nextPc,
       },
@@ -156,12 +176,15 @@ export function PostOpEvaluationForm({
   };
 
   const toggleComplication = (phase: 'peri' | 'post', key: PostOpComplicationKey) => {
+    const cur = latestValueRef.current;
+    const curPc = cur.formData.postOpComplication ?? createEmptyPostOpComplication();
+    const curNoneFlags = getEffectiveNoneProblemFlags(curPc);
     const field = phase === 'peri' ? 'periOpComplications' : 'postOpComplications';
-    const current = pc[field];
+    const current = curPc[field];
     const exists = current.includes(key);
     const nextList = exists ? current.filter((k) => k !== key) : [...current, key];
-    const nextNonePeri = !exists && phase === 'peri' ? false : noneProblemFlags.periOp;
-    const nextNonePost = !exists && phase === 'post' ? false : noneProblemFlags.postOp;
+    const nextNonePeri = !exists && phase === 'peri' ? false : curNoneFlags.periOp;
+    const nextNonePost = !exists && phase === 'post' ? false : curNoneFlags.postOp;
     updatePostOpComp({
       [field]: nextList,
       noneProblemPeriOp: nextNonePeri,
@@ -171,9 +194,14 @@ export function PostOpEvaluationForm({
   };
 
   const toggleNoneProblemPhase = (phase: 'peri' | 'post') => {
+    const cur = latestValueRef.current;
+    const curFd = cur.formData;
+    const curPa = curFd.postAnesthesia;
+    const curPc = curFd.postOpComplication ?? createEmptyPostOpComplication();
+    const curNoneFlags = getEffectiveNoneProblemFlags(curPc);
     if (phase === 'peri') {
-      const nextPeri = !noneProblemFlags.periOp;
-      const nextPost = noneProblemFlags.postOp;
+      const nextPeri = !curNoneFlags.periOp;
+      const nextPost = curNoneFlags.postOp;
       updatePostOpComp({
         noneProblemPeriOp: nextPeri,
         noneProblemPostOp: nextPost,
@@ -181,24 +209,24 @@ export function PostOpEvaluationForm({
         ...(nextPeri ? { periOpComplications: [] } : {}),
       });
     } else {
-      const nextPeri = noneProblemFlags.periOp;
-      const nextPost = !noneProblemFlags.postOp;
+      const nextPeri = curNoneFlags.periOp;
+      const nextPost = !curNoneFlags.postOp;
       const nextPc: PostOpComplicationData = {
-        ...pc,
+        ...curPc,
         noneProblemPeriOp: nextPeri,
         noneProblemPostOp: nextPost,
         noneProblem: nextPeri || nextPost,
         ...(nextPost ? { postOpComplications: [] } : {}),
       };
       const nextPa =
-        nextPost && pa.complicationStatus !== 'no'
-          ? { ...pa, complicationStatus: 'no' as TriStatus, complicationDetail: '' }
-          : pa;
-      onChange({
-        ...value,
+        nextPost && curPa.complicationStatus !== 'no'
+          ? { ...curPa, complicationStatus: 'no' as TriStatus, complicationDetail: '' }
+          : curPa;
+      emitChange({
+        ...cur,
         hasComplication: computeHasComplication(nextPa, nextPc),
         formData: {
-          ...fd,
+          ...curFd,
           postAnesthesia: nextPa,
           postOpComplication: nextPc,
         },

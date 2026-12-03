@@ -206,13 +206,13 @@ function AnesthesiaDurationCell({
             (e.currentTarget as HTMLInputElement).blur();
           }
         }}
-        className="w-[62px] bg-white border border-slate-200 rounded px-1.5 py-0.5 text-[11px] font-mono tabular-nums text-center text-slate-800 focus:outline-none focus:border-pblue-400"
+        className="w-[50px] bg-white border border-slate-200 rounded px-1 py-0.5 text-[11px] font-mono tabular-nums text-center text-slate-800 focus:outline-none focus:border-pblue-400"
       />
-      <span className="text-[11px] text-slate-500">นาที</span>
+      <span className="text-[11px] text-slate-500">น.</span>
       {parsedMin !== null && parsedMin >= 60 && (
         <span
           title={`รวม ${parsedMin} นาที`}
-          className="ml-0.5 inline-flex items-center px-1.5 py-0.5 rounded bg-pblue-50 border border-pblue-200 text-[10px] font-mono tabular-nums font-semibold text-pblue-800"
+          className="ml-0.5 inline-flex items-center px-1 py-0.5 rounded bg-pblue-50 border border-pblue-200 text-[10px] font-mono tabular-nums font-semibold text-pblue-800"
         >
           {formatAnesthesiaDuration(parsedMin)}
         </span>
@@ -1358,24 +1358,30 @@ export function RegistryView({
             <table className="w-full text-left text-xs">
               <thead className="sticky top-0 z-20 bg-slate-50 border-b border-slate-200 text-slate-500 shadow-[0_1px_0_0_#e2e8f0]">
                 <tr>
-                  <th className="py-2.5 px-3 font-semibold whitespace-nowrap">หอผู้ป่วย / เตียง</th>
-                  <th className="py-2.5 px-3 font-semibold whitespace-nowrap">HN</th>
-                  <th className="py-2.5 px-3 font-semibold whitespace-nowrap">ชื่อ-นามสกุลผู้ป่วย</th>
-                  <th className="py-2.5 px-3 font-semibold whitespace-nowrap">การผ่าตัด / ห้อง OR</th>
-                  <th className="py-2.5 px-3 font-semibold whitespace-nowrap">ASA / Plan</th>
-                  <th className="py-2.5 px-2.5 font-semibold whitespace-nowrap">
-                    รวมเวลาระงับความรู้สึก
-                  </th>
-                  <th className="py-2.5 px-2.5 font-semibold whitespace-nowrap text-center">
-                    ความสมบูรณ์ฟอร์ม
-                  </th>
-                  <th className="py-2.5 px-2.5 font-semibold whitespace-nowrap text-center">
+                  <th className="py-2.5 px-2.5 font-semibold whitespace-nowrap">หอผู้ป่วย / เตียง</th>
+                  <th className="py-2.5 px-2 font-semibold whitespace-nowrap">HN</th>
+                  <th className="py-2.5 px-2.5 font-semibold whitespace-nowrap">ชื่อ-นามสกุลผู้ป่วย</th>
+                  <th className="py-2.5 px-2.5 font-semibold whitespace-nowrap">การผ่าตัด / ห้อง OR</th>
+                  <th className="py-2.5 px-2 font-semibold whitespace-nowrap text-center">
                     Pre-op
                   </th>
-                  <th className="py-2.5 px-2.5 font-semibold whitespace-nowrap text-center">
+                  <th className="py-2.5 px-2 font-semibold whitespace-nowrap text-center">
                     Post-op
                   </th>
-                  <th className="sticky right-0 z-30 bg-slate-50 py-2.5 px-3 font-semibold whitespace-nowrap text-right shadow-[-1px_0_0_0_#e2e8f0]">
+                  <th className="py-2.5 px-2 font-semibold whitespace-nowrap">ASA / Plan</th>
+                  <th
+                    className="py-2.5 px-2 font-semibold whitespace-nowrap text-center"
+                    title="ความสมบูรณ์ของแบบฟอร์ม (%)"
+                  >
+                    สมบูรณ์
+                  </th>
+                  <th
+                    className="py-2.5 px-2 font-semibold whitespace-nowrap"
+                    title="รวมเวลาระงับความรู้สึก (นาที)"
+                  >
+                    เวลาระงับฯ
+                  </th>
+                  <th className="sticky right-0 z-30 bg-slate-50 py-2.5 px-2.5 font-semibold whitespace-nowrap text-right shadow-[-1px_0_0_0_#e2e8f0]">
                     จัดการ
                   </th>
                 </tr>
@@ -1447,7 +1453,7 @@ export function RegistryView({
                       >
                         {/* 1. Ward / Bed (single line) */}
                         <td
-                          className="py-2 px-3 whitespace-nowrap max-w-[165px] truncate text-slate-700 font-medium align-middle"
+                          className="py-2 px-2.5 whitespace-nowrap max-w-[130px] truncate text-slate-700 font-medium align-middle"
                           title={wardBedText}
                         >
                           {r.ward?.trim() ? (
@@ -1466,48 +1472,50 @@ export function RegistryView({
 
                         {/* 2. HN (single line, AN in tooltip) */}
                         <td
-                          className="py-2 px-3 font-mono tabular-nums text-slate-600 whitespace-nowrap align-middle"
+                          className="py-2 px-2 font-mono tabular-nums text-slate-600 whitespace-nowrap align-middle"
                           title={r.an ? `HN ${r.hn || '—'} · AN ${r.an}` : `HN ${r.hn || '—'}`}
                         >
                           {r.hn || '—'}
                         </td>
 
                         {/* 3. Patient Name + Age + inline flag (single line, clickable to edit Pre-op) */}
-                        <td className="py-2 px-3 whitespace-nowrap align-middle">
-                          <button
-                            type="button"
-                            onClick={() => onEdit(r)}
-                            title="คลิกชื่อผู้ป่วยเพื่อเข้าแก้ไขใบ Pre-op"
-                            className="font-semibold text-pblue-800 hover:text-blue-900 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pblue-400 rounded-sm text-left cursor-pointer transition-colors"
-                          >
-                            {r.patientName || 'ยังไม่ระบุชื่อ'}
-                          </button>
-                          {r.age ? (
-                            <span className="ml-1.5 text-[11px] text-slate-400 font-normal tabular-nums">
-                              {r.age} ปี
-                            </span>
-                          ) : null}
-                          {isEmergency && (
-                            <span
-                              title="Emergency case"
-                              className="ml-1.5 inline-block px-1 py-0 text-[10px] font-bold text-red-700 bg-red-50 border border-red-200 rounded"
+                        <td className="py-2 px-2.5 whitespace-nowrap max-w-[205px] align-middle">
+                          <div className="flex items-center gap-1 min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => onEdit(r)}
+                              title={`${r.patientName || 'ยังไม่ระบุชื่อ'} · คลิกชื่อผู้ป่วยเพื่อเข้าแก้ไขใบ Pre-op`}
+                              className="font-semibold text-pblue-800 hover:text-blue-900 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pblue-400 rounded-sm text-left cursor-pointer transition-colors truncate"
                             >
-                              E
-                            </span>
-                          )}
-                          {isPostponed && (
-                            <span
-                              title={postponeTooltip}
-                              className="ml-1.5 inline-block px-1.5 py-0 text-[10px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded"
-                            >
-                              เลื่อน
-                            </span>
-                          )}
+                              {r.patientName || 'ยังไม่ระบุชื่อ'}
+                            </button>
+                            {r.age ? (
+                              <span className="text-[11px] text-slate-400 font-normal tabular-nums shrink-0">
+                                {r.age} ปี
+                              </span>
+                            ) : null}
+                            {isEmergency && (
+                              <span
+                                title="Emergency case"
+                                className="inline-block px-1 py-0 text-[10px] font-bold text-red-700 bg-red-50 border border-red-200 rounded shrink-0"
+                              >
+                                E
+                              </span>
+                            )}
+                            {isPostponed && (
+                              <span
+                                title={postponeTooltip}
+                                className="inline-block px-1.5 py-0 text-[10px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded shrink-0"
+                              >
+                                เลื่อน
+                              </span>
+                            )}
+                          </div>
                         </td>
 
                         {/* 4. Operation / OR Room (single line) */}
                         <td
-                          className="py-2 px-3 whitespace-nowrap max-w-[250px] truncate text-slate-700 align-middle"
+                          className="py-2 px-2.5 whitespace-nowrap max-w-[195px] 2xl:max-w-[240px] truncate text-slate-700 align-middle"
                           title={opDetailTitle}
                         >
                           {showInlineOpDate && (
@@ -1524,66 +1532,8 @@ export function RegistryView({
                           <span>{r.operation || r.diagnosis || '—'}</span>
                         </td>
 
-                        {/* 5. ASA / Plan (single line) */}
-                        <td
-                          className="py-2 px-3 whitespace-nowrap max-w-[160px] truncate font-mono tabular-nums text-slate-600 align-middle"
-                          title={asaPlanTitle}
-                        >
-                          <span className="font-semibold text-slate-800">{summary.asaLabel}</span>
-                          {r.expectedDifficultAirway && (
-                            <span className="ml-1 text-[10px] font-bold text-red-700">DA</span>
-                          )}
-                          {summary.planSummary && summary.planSummary !== '—' && (
-                            <span className="text-slate-400 font-sans">
-                              {' · '}
-                              {summary.planSummary}
-                            </span>
-                          )}
-                        </td>
-
-                        {/* 6. Total Anesthesia Duration (single line) */}
-                        <td className="py-1.5 px-2.5 whitespace-nowrap align-middle">
-                          <AnesthesiaDurationCell
-                            record={r}
-                            disabled={!onUpdateAnesthesiaDuration}
-                            onCommit={onUpdateAnesthesiaDuration}
-                          />
-                        </td>
-
-                        {/* 7. Form Completeness % (single line) */}
-                        <td className="py-2 px-2.5 text-center whitespace-nowrap align-middle">
-                          <div
-                            className="inline-flex items-center gap-1.5"
-                            title={`ความสมบูรณ์ของแบบฟอร์ม ${summary.completenessPercent}% (คลิกที่แถวหรือปุ่มแก้ไขเพื่อกรอกข้อมูลเพิ่ม)`}
-                          >
-                            <div className="w-12 h-1.5 bg-slate-100 border border-slate-200/80 rounded-full overflow-hidden">
-                              <div
-                                className={`h-full rounded-full ${
-                                  summary.completenessPercent >= 90
-                                    ? 'bg-emerald-500'
-                                    : summary.completenessPercent >= 60
-                                      ? 'bg-pblue-500'
-                                      : 'bg-amber-400'
-                                }`}
-                                style={{ width: `${summary.completenessPercent}%` }}
-                              />
-                            </div>
-                            <span
-                              className={`font-mono tabular-nums text-[11px] font-semibold w-8 text-right ${
-                                summary.completenessPercent >= 90
-                                  ? 'text-emerald-700'
-                                  : summary.completenessPercent >= 60
-                                    ? 'text-pblue-800'
-                                    : 'text-amber-800'
-                              }`}
-                            >
-                              {summary.completenessPercent}%
-                            </span>
-                          </div>
-                        </td>
-
-                        {/* 7. Pre-op Checklist (single line) */}
-                        <td className="py-2 px-2.5 text-center whitespace-nowrap align-middle">
+                        {/* 5. Pre-op Checklist (single line, kept prominently visible) */}
+                        <td className="py-2 px-2 text-center whitespace-nowrap align-middle">
                           {preOpDone ? (
                             <button
                               type="button"
@@ -1625,8 +1575,8 @@ export function RegistryView({
                           )}
                         </td>
 
-                        {/* 7. Post-op Checklist (single line) */}
-                        <td className="py-2 px-2.5 text-center whitespace-nowrap align-middle">
+                        {/* 6. Post-op Checklist (single line, kept prominently visible) */}
+                        <td className="py-2 px-2 text-center whitespace-nowrap align-middle">
                           {postOpDone ? (
                             <button
                               type="button"
@@ -1656,7 +1606,7 @@ export function RegistryView({
                               type="button"
                               onClick={() => (onOpenPostOp ? onOpenPostOp(r) : onEdit(r))}
                               title="ยังไม่เยี่ยม Post-op · คลิกเพื่อเปิดบันทึก"
-                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-slate-200 bg-slate-50 text-slate-500 font-medium hover:bg-emerald-50 hover:border-emerald-200 hover:text-emerald-800 transition-colors"
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-slate-200 bg-slate-50 text-slate-600 font-medium hover:bg-emerald-50 hover:border-emerald-200 hover:text-emerald-800 transition-colors"
                             >
                               <Square className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                               ยังไม่เยี่ยม
@@ -1664,9 +1614,67 @@ export function RegistryView({
                           )}
                         </td>
 
+                        {/* 7. ASA / Plan (single line) */}
+                        <td
+                          className="py-2 px-2 whitespace-nowrap max-w-[120px] truncate font-mono tabular-nums text-slate-600 align-middle"
+                          title={asaPlanTitle}
+                        >
+                          <span className="font-semibold text-slate-800">{summary.asaLabel}</span>
+                          {r.expectedDifficultAirway && (
+                            <span className="ml-1 text-[10px] font-bold text-red-700">DA</span>
+                          )}
+                          {summary.planSummary && summary.planSummary !== '—' && (
+                            <span className="text-slate-400 font-sans">
+                              {' · '}
+                              {summary.planSummary}
+                            </span>
+                          )}
+                        </td>
+
+                        {/* 8. Form Completeness % (single line) */}
+                        <td className="py-2 px-2 text-center whitespace-nowrap align-middle">
+                          <div
+                            className="inline-flex items-center gap-1"
+                            title={`ความสมบูรณ์ของแบบฟอร์ม ${summary.completenessPercent}% (คลิกที่แถวหรือปุ่มแก้ไขเพื่อกรอกข้อมูลเพิ่ม)`}
+                          >
+                            <div className="w-9 h-1.5 bg-slate-100 border border-slate-200/80 rounded-full overflow-hidden">
+                              <div
+                                className={`h-full rounded-full ${
+                                  summary.completenessPercent >= 90
+                                    ? 'bg-emerald-500'
+                                    : summary.completenessPercent >= 60
+                                      ? 'bg-pblue-500'
+                                      : 'bg-amber-400'
+                                }`}
+                                style={{ width: `${summary.completenessPercent}%` }}
+                              />
+                            </div>
+                            <span
+                              className={`font-mono tabular-nums text-[11px] font-semibold w-8 text-right ${
+                                summary.completenessPercent >= 90
+                                  ? 'text-emerald-700'
+                                  : summary.completenessPercent >= 60
+                                    ? 'text-pblue-800'
+                                    : 'text-amber-800'
+                              }`}
+                            >
+                              {summary.completenessPercent}%
+                            </span>
+                          </div>
+                        </td>
+
+                        {/* 9. Total Anesthesia Duration (single line) */}
+                        <td className="py-1.5 px-2 whitespace-nowrap align-middle">
+                          <AnesthesiaDurationCell
+                            record={r}
+                            disabled={!onUpdateAnesthesiaDuration}
+                            onCommit={onUpdateAnesthesiaDuration}
+                          />
+                        </td>
+
                         {/* 10. Compact single-line Actions (pinned on right for easy access) */}
                         <td
-                          className={`sticky right-0 z-10 py-2 px-3 text-right whitespace-nowrap align-middle shadow-[-1px_0_0_0_#f1f5f9] transition-colors ${
+                          className={`sticky right-0 z-10 py-2 px-2.5 text-right whitespace-nowrap align-middle shadow-[-1px_0_0_0_#f1f5f9] transition-colors ${
                             isActive
                               ? 'bg-blue-50'
                               : 'bg-white group-hover:bg-slate-50'

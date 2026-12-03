@@ -137,12 +137,14 @@ interface NewFormScheduleDraft {
 
 const LOCAL_RECORDS_STORAGE_KEY = 'bph_local_evaluations_v1';
 const ACTIVE_DRAFT_STORAGE_KEY = 'bph_active_draft_v1';
+const ACTIVE_DRAFT_DIRTY_STORAGE_KEY = 'bph_active_draft_dirty_v1';
+const UNSYNCED_LOCAL_IDS_STORAGE_KEY = 'bph_unsynced_local_ids_v1';
 const SYNCED_CLOUD_IDS_STORAGE_KEY = 'bph_synced_cloud_ids_v1';
 const SHARED_EVALUATION_STATUSES = ['draft', 'evaluated', 'post_op_completed', 'locked'] as const;
 
-function loadSyncedCloudIds(): Set<string> {
+function loadIdSetFromStorage(key: string): Set<string> {
   try {
-    const raw = localStorage.getItem(SYNCED_CLOUD_IDS_STORAGE_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) return new Set();
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return new Set();
@@ -152,9 +154,46 @@ function loadSyncedCloudIds(): Set<string> {
   }
 }
 
-function persistSyncedCloudIds(ids: Set<string>) {
+function persistIdSetToStorage(key: string, ids: Set<string>) {
   try {
-    localStorage.setItem(SYNCED_CLOUD_IDS_STORAGE_KEY, JSON.stringify(Array.from(ids).slice(-2000)));
+    localStorage.setItem(key, JSON.stringify(Array.from(ids).slice(-2000)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function loadSyncedCloudIds(): Set<string> {
+  return loadIdSetFromStorage(SYNCED_CLOUD_IDS_STORAGE_KEY);
+}
+
+function persistSyncedCloudIds(ids: Set<string>) {
+  persistIdSetToStorage(SYNCED_CLOUD_IDS_STORAGE_KEY, ids);
+}
+
+function loadUnsyncedLocalIds(): Set<string> {
+  return loadIdSetFromStorage(UNSYNCED_LOCAL_IDS_STORAGE_KEY);
+}
+
+function persistUnsyncedLocalIds(ids: Set<string>) {
+  persistIdSetToStorage(UNSYNCED_LOCAL_IDS_STORAGE_KEY, ids);
+}
+
+function loadActiveDraftDirtyId(): string | null {
+  try {
+    const raw = localStorage.getItem(ACTIVE_DRAFT_DIRTY_STORAGE_KEY);
+    return raw && raw.trim() ? raw.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function persistActiveDraftDirtyId(id: string | null) {
+  try {
+    if (id && id.trim()) {
+      localStorage.setItem(ACTIVE_DRAFT_DIRTY_STORAGE_KEY, id.trim());
+    } else {
+      localStorage.removeItem(ACTIVE_DRAFT_DIRTY_STORAGE_KEY);
+    }
   } catch {
     // ignore storage quota errors
   }
@@ -323,16 +362,21 @@ export default function App() {
   const [remoteUpdateCandidate, setRemoteUpdateCandidate] =
     useState<PreAnestheticEvaluation | null>(null);
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [unsyncedLocalIdsVersion, setUnsyncedLocalIdsVersion] = useState(0);
   const purgedSampleIdsRef = useRef<Set<string>>(new Set());
   const knownCloudIdsRef = useRef<Set<string>>(loadSyncedCloudIds());
+  const unsyncedLocalIdsRef = useRef<Set<string>>(loadUnsyncedLocalIds());
   const inFlightWritesRef = useRef<Map<string, Promise<void>>>(new Map());
   const deletedIdsRef = useRef<Set<string>>(new Set());
   const autoSyncedUidRef = useRef<string | null>(null);
   const lastLocalFpRef = useRef<Map<string, string>>(new Map());
   const lastCloudFpRef = useRef<Map<string, string>>(new Map());
   const lastUserEditAtRef = useRef<number>(0);
-  const dirtyFormIdRef = useRef<string | null>(null);
-  const firstDirtyAtRef = useRef<number>(0);
+  const initialDraftDirtyId = loadActiveDraftDirtyId();
+  const dirtyFormIdRef = useRef<string | null>(
+    initialDraftDirtyId && initialDraftDirtyId === currentForm.id ? initialDraftDirtyId : null,
+  );
+  const firstDirtyAtRef = useRef<number>(dirtyFormIdRef.current ? Date.now() : 0);
   const pendingCloudSaveRef = useRef<{ record: PreAnestheticEvaluation; fp: string } | null>(null);
   const cloudRetryAttemptsRef = useRef<number>(0);
   const lastHiddenAtRef = useRef<number>(0);
@@ -343,6 +387,8 @@ export default function App() {
   userRef.current = user;
   const cloudRecordsRef = useRef<PreAnestheticEvaluation[]>(cloudRecords);
   cloudRecordsRef.current = cloudRecords;
+  const localRecordsRef = useRef<PreAnestheticEvaluation[]>(localRecords);
+  localRecordsRef.current = localRecords;
   const [isNewFormModalOpen, setIsNewFormModalOpen] = useState(false);
   const [newFormDraft, setNewFormDraft] = useState<NewFormScheduleDraft>(() => ({
     hn: '',
@@ -628,6 +674,41 @@ export default function App() {
     };
   }, []);
 
+  const markIdUnsynced = (id: string) => {
+    if (!id || deletedIdsRef.current.has(id)) return;
+    if (!unsyncedLocalIdsRef.current.has(id)) {
+      unsyncedLocalIdsRef.current.add(id);
+      persistUnsyncedLocalIds(unsyncedLocalIdsRef.current);
+      setUnsyncedLocalIdsVersion((v) => v + 1);
+    }
+  };
+
+  const clearIdUnsynced = (id: string) => {
+    if (!id) return;
+    if (unsyncedLocalIdsRef.current.has(id)) {
+      unsyncedLocalIdsRef.current.delete(id);
+      persistUnsyncedLocalIds(unsyncedLocalIdsRef.current);
+      setUnsyncedLocalIdsVersion((v) => v + 1);
+    }
+  };
+
+  const upsertLocalRecordImmediate = (rec: PreAnestheticEvaluation, fp?: string) => {
+    const resolvedFp = fp ?? buildRecordFingerprint(rec);
+    lastLocalFpRef.current.set(rec.id, resolvedFp);
+    const prev = localRecordsRef.current;
+    const exists = prev.some((r) => r.id === rec.id);
+    const next = (exists ? prev.map((r) => (r.id === rec.id ? rec : r)) : [...prev, rec]).sort(
+      (a, b) => compareByDateAndSurgeon(a, b, 'desc'),
+    );
+    localRecordsRef.current = next;
+    setLocalRecords(next);
+    try {
+      localStorage.setItem(LOCAL_RECORDS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
+    }
+  };
+
   const applyCloudSnapshot = (
     items: PreAnestheticEvaluation[],
     options: { fromServer: boolean; hasPendingWrites: boolean },
@@ -636,6 +717,7 @@ export default function App() {
     const nextCloudIds = new Set(items.map((item) => item.id));
     const prevKnownCloudIds = new Set(knownCloudIdsRef.current);
     const prevCloudFpSnapshot = new Map(lastCloudFpRef.current);
+    const cloudFpMap = new Map<string, string>();
 
     nextCloudIds.forEach((id) => knownCloudIdsRef.current.add(id));
     deletedIdsRef.current.forEach((id) => knownCloudIdsRef.current.delete(id));
@@ -648,6 +730,7 @@ export default function App() {
           remotelyDeletedIds.add(id);
           knownCloudIdsRef.current.delete(id);
           lastCloudFpRef.current.delete(id);
+          clearIdUnsynced(id);
         }
       });
       persistSyncedCloudIds(knownCloudIdsRef.current);
@@ -655,29 +738,76 @@ export default function App() {
 
     items.forEach((item) => {
       const fp = buildRecordFingerprint(item);
+      cloudFpMap.set(item.id, fp);
       lastCloudFpRef.current.set(item.id, fp);
-      if (dirtyFormIdRef.current !== item.id) {
+      if (dirtyFormIdRef.current !== item.id && !unsyncedLocalIdsRef.current.has(item.id)) {
         lastLocalFpRef.current.set(item.id, fp);
       }
     });
+
+    // If any locally marked unsynced record now matches the authoritative Cloud record, clear its unsynced flag
+    if (!options.hasPendingWrites) {
+      const currentLocalById = new Map(localRecordsRef.current.map((r) => [r.id, r]));
+      items.forEach((item) => {
+        if (!unsyncedLocalIdsRef.current.has(item.id)) return;
+        if (inFlightWritesRef.current.has(item.id)) return;
+        const localRec = currentLocalById.get(item.id);
+        const cloudFp = cloudFpMap.get(item.id);
+        const localFp = localRec ? buildRecordFingerprint(localRec) : null;
+        if (
+          localFp &&
+          cloudFp &&
+          localFp === cloudFp &&
+          (dirtyFormIdRef.current !== item.id || buildRecordFingerprint(currentFormRef.current) === cloudFp)
+        ) {
+          clearIdUnsynced(item.id);
+        }
+      });
+    }
 
     setCloudRecords(items);
     setCloudError(null);
     setIsLoadingRecords(false);
 
     // Mirror Cloud records into localStorage cache while pruning records deleted remotely on Cloud
-    // and preserving genuinely unsynced local-only records or active in-flight writes
+    // and preserving genuinely unsynced local-only records, unsynced local edits, or active in-flight writes
     setLocalRecords((prev) => {
-      const keptLocal = prev.filter((r) => {
-        if (nextCloudIds.has(r.id) || deletedIdsRef.current.has(r.id)) return false;
-        if (options.fromServer) {
-          if (inFlightWritesRef.current.has(r.id)) return true;
-          if (remotelyDeletedIds.has(r.id)) return false;
-          if (r.ownerId && r.ownerId !== 'local') return false;
+      const preservedUnsyncedMap = new Map<string, PreAnestheticEvaluation>();
+      const keptLocalOnly: PreAnestheticEvaluation[] = [];
+
+      for (const r of prev) {
+        if (deletedIdsRef.current.has(r.id)) continue;
+        if (nextCloudIds.has(r.id)) {
+          const isUnsyncedOrActive =
+            unsyncedLocalIdsRef.current.has(r.id) ||
+            inFlightWritesRef.current.has(r.id) ||
+            dirtyFormIdRef.current === r.id;
+          if (isUnsyncedOrActive && buildRecordFingerprint(r) !== cloudFpMap.get(r.id)) {
+            preservedUnsyncedMap.set(r.id, r);
+          }
+          continue;
         }
-        return true;
-      });
-      return [...items, ...keptLocal].sort((a, b) => compareByDateAndSurgeon(a, b, 'desc'));
+        if (options.fromServer) {
+          if (
+            inFlightWritesRef.current.has(r.id) ||
+            unsyncedLocalIdsRef.current.has(r.id) ||
+            dirtyFormIdRef.current === r.id
+          ) {
+            keptLocalOnly.push(r);
+            continue;
+          }
+          if (remotelyDeletedIds.has(r.id)) continue;
+          if (r.ownerId && r.ownerId !== 'local') continue;
+        }
+        keptLocalOnly.push(r);
+      }
+
+      const mergedCloud = items.map((item) => preservedUnsyncedMap.get(item.id) ?? item);
+      const next = [...mergedCloud, ...keptLocalOnly].sort((a, b) =>
+        compareByDateAndSurgeon(a, b, 'desc'),
+      );
+      localRecordsRef.current = next;
+      return next;
     });
 
     // Real-time sync for the currently open record when another user/device updates or deletes it
@@ -685,26 +815,36 @@ export default function App() {
     const remoteMatch = items.find((it) => it.id === activeOpen.id);
     const isDirtyCurrent = dirtyFormIdRef.current === activeOpen.id;
     const isWritingCurrent = inFlightWritesRef.current.has(activeOpen.id);
+    const isUnsyncedCurrent = unsyncedLocalIdsRef.current.has(activeOpen.id);
 
     if (remoteMatch && !options.hasPendingWrites && !isWritingCurrent) {
       const remoteFp = buildRecordFingerprint(remoteMatch);
       const localFp = buildRecordFingerprint(activeOpen);
       const prevCloudFp = prevCloudFpSnapshot.get(activeOpen.id);
-      const hasUnsavedLocalDiff = isDirtyCurrent && localFp !== remoteFp && localFp !== prevCloudFp;
+      const isStaleCachedSnapshot =
+        !options.fromServer && prevCloudFp !== undefined && prevCloudFp === localFp && remoteFp !== prevCloudFp;
+      const hasUnsavedLocalDiff =
+        (isDirtyCurrent || isUnsyncedCurrent) && localFp !== remoteFp && localFp !== prevCloudFp;
 
       if (remoteFp === localFp) {
         dirtyFormIdRef.current = null;
         firstDirtyAtRef.current = 0;
         pendingCloudSaveRef.current = null;
+        persistActiveDraftDirtyId(null);
+        clearIdUnsynced(activeOpen.id);
         setRemoteUpdateCandidate((prev) => (prev?.id === activeOpen.id ? null : prev));
-      } else if (!hasUnsavedLocalDiff) {
+      } else if (isStaleCachedSnapshot) {
+        // Ignore stale local Firestore cache snapshots right after a completed save
+      } else if (!hasUnsavedLocalDiff && !isDirtyCurrent && !isUnsyncedCurrent) {
         dirtyFormIdRef.current = null;
         firstDirtyAtRef.current = 0;
         pendingCloudSaveRef.current = null;
+        persistActiveDraftDirtyId(null);
         lastLocalFpRef.current.set(remoteMatch.id, remoteFp);
         setRemoteUpdateCandidate((prev) => (prev?.id === activeOpen.id ? null : prev));
+        currentFormRef.current = remoteMatch;
         setCurrentForm(remoteMatch);
-      } else if (remoteFp !== prevCloudFp) {
+      } else if (options.fromServer && prevCloudFp !== undefined && remoteFp !== prevCloudFp) {
         // Colleague updated the same record while this clinician also has unsaved local edits
         setRemoteUpdateCandidate(remoteMatch);
       }
@@ -713,10 +853,14 @@ export default function App() {
       !remoteMatch &&
       remotelyDeletedIds.has(activeOpen.id) &&
       !isDirtyCurrent &&
-      !isWritingCurrent
+      !isWritingCurrent &&
+      !isUnsyncedCurrent
     ) {
       setRemoteUpdateCandidate(null);
-      setCurrentForm(createEmptyEvaluation(userRef.current?.uid || 'local'));
+      persistActiveDraftDirtyId(null);
+      const empty = createEmptyEvaluation(userRef.current?.uid || 'local');
+      currentFormRef.current = empty;
+      setCurrentForm(empty);
       showNotice('success', 'รายการที่เปิดอยู่ถูกลบออกจากระบบโดยผู้ใช้อื่นแล้ว');
     }
   };
@@ -1386,15 +1530,26 @@ export default function App() {
   };
 
   // Always keep all saved Pre-op evaluations permanently visible in ทะเบียน (shared Cloud + local mirror)
+  // Prefer localRecords when an existing Cloud record has unsynced or in-flight local edits (e.g. Post-op saved offline)
   const records = useMemo(() => {
     if (!isVerifiedCloudUser) return localRecords;
+    const localById = new Map(localRecords.map((r) => [r.id, r]));
+    const unsyncedIds = unsyncedLocalIdsRef.current;
     const cloudIdSet = new Set(cloudRecords.map((r) => r.id));
+    const mergedCloud = cloudRecords.map((cloudRec) => {
+      if (unsyncedIds.has(cloudRec.id) || inFlightWritesRef.current.has(cloudRec.id)) {
+        const localRec = localById.get(cloudRec.id);
+        if (localRec) return localRec;
+      }
+      return cloudRec;
+    });
     const localOnly = localRecords.filter((r) => !cloudIdSet.has(r.id));
-    if (localOnly.length === 0) return cloudRecords;
-    return [...cloudRecords, ...localOnly].sort((a, b) =>
+    if (localOnly.length === 0) return mergedCloud;
+    return [...mergedCloud, ...localOnly].sort((a, b) =>
       compareByDateAndSurgeon(a, b, 'desc'),
     );
-  }, [isVerifiedCloudUser, cloudRecords, localRecords]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isVerifiedCloudUser, cloudRecords, localRecords, unsyncedLocalIdsVersion]);
 
   // Real-time projection: reflects unsaved Pre-op / Post-op edits immediately without shadowing live Cloud updates
   const liveRecords = useMemo(() => {
@@ -1406,8 +1561,12 @@ export default function App() {
     }
     const existsIdx = records.findIndex((r) => r.id === currentForm.id);
     // If this record already exists in live Cloud/records and has NO unsaved local edits,
-    // display the live Cloud record directly so colleagues' updates are never shadowed
-    if (existsIdx !== -1 && dirtyFormIdRef.current !== currentForm.id) {
+    // display the live record directly so colleagues' updates are never shadowed
+    if (
+      existsIdx !== -1 &&
+      dirtyFormIdRef.current !== currentForm.id &&
+      !unsyncedLocalIdsRef.current.has(currentForm.id)
+    ) {
       return records;
     }
     const liveEntry: PreAnestheticEvaluation = {
@@ -1420,18 +1579,23 @@ export default function App() {
         ? records.map((r) => (r.id === currentForm.id ? { ...r, ...liveEntry } : r))
         : [liveEntry, ...records];
     return [...merged].sort((a, b) => compareByDateAndSurgeon(a, b, 'desc'));
-  }, [records, currentForm]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [records, currentForm, unsyncedLocalIdsVersion]);
 
   const unsyncedLocalRecords = useMemo(() => {
     if (!isVerifiedCloudUser || isLoadingRecords) return [];
-    const cloudIdSet = new Set(cloudRecords.map((r) => r.id));
-    return localRecords.filter(
-      (r) =>
-        !cloudIdSet.has(r.id) &&
-        r.status !== 'locked' &&
-        Boolean(r.patientName.trim() || r.hn.trim()),
-    );
-  }, [isVerifiedCloudUser, isLoadingRecords, cloudRecords, localRecords]);
+    const cloudById = new Map(cloudRecords.map((r) => [r.id, r]));
+    const unsyncedIds = unsyncedLocalIdsRef.current;
+    return localRecords.filter((r) => {
+      if (r.status === 'locked') return false;
+      if (!r.patientName.trim() && !r.hn.trim()) return false;
+      const cloudMatch = cloudById.get(r.id);
+      if (!cloudMatch) return true;
+      if (!unsyncedIds.has(r.id)) return false;
+      return buildRecordFingerprint(r) !== buildRecordFingerprint(cloudMatch);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isVerifiedCloudUser, isLoadingRecords, cloudRecords, localRecords, unsyncedLocalIdsVersion]);
   const savedIdSet = useMemo(() => new Set(records.map((r) => r.id)), [records]);
 
   const handleFormChange = (next: PreAnestheticEvaluation) => {
@@ -1441,6 +1605,11 @@ export default function App() {
       firstDirtyAtRef.current = now;
     }
     dirtyFormIdRef.current = next.id;
+    currentFormRef.current = next;
+    persistActiveDraftDirtyId(next.id);
+    if (next.patientName.trim() || next.hn.trim()) {
+      markIdUnsynced(next.id);
+    }
     setCurrentForm(next);
   };
 
@@ -1563,15 +1732,26 @@ export default function App() {
 
     const preservedOwner = resolvePreservedOwnerId(targetSnapshot, activeUser.uid);
     const sanitizedCloud = sanitizeEvaluationForFirestore(targetSnapshot, preservedOwner);
+    markIdUnsynced(sanitizedCloud.id);
+    if (lastLocalFpRef.current.get(sanitizedCloud.id) !== fp) {
+      upsertLocalRecordImmediate(sanitizedCloud, fp);
+    }
+
     upsertEvaluationToCloud(sanitizedCloud, activeUser.uid)
       .then(() => {
         lastCloudFpRef.current.set(sanitizedCloud.id, fp);
         lastLocalFpRef.current.set(sanitizedCloud.id, fp);
-        if (
-          dirtyFormIdRef.current === sanitizedCloud.id &&
-          buildRecordFingerprint(currentFormRef.current) === fp
-        ) {
+        const currentMatchesSaved =
+          currentFormRef.current.id !== sanitizedCloud.id ||
+          buildRecordFingerprint(currentFormRef.current) === fp;
+        if (dirtyFormIdRef.current === sanitizedCloud.id && currentMatchesSaved) {
           dirtyFormIdRef.current = null;
+          persistActiveDraftDirtyId(null);
+        }
+        const storedLocal = localRecordsRef.current.find((r) => r.id === sanitizedCloud.id);
+        const localMatchesSaved = !storedLocal || buildRecordFingerprint(storedLocal) === fp;
+        if (currentMatchesSaved && localMatchesSaved) {
+          clearIdUnsynced(sanitizedCloud.id);
         }
         setCloudRecords((prev) => {
           const exists = prev.some((r) => r.id === sanitizedCloud.id);
@@ -1580,16 +1760,13 @@ export default function App() {
             : [...prev, sanitizedCloud];
           return next.sort((a, b) => compareByDateAndSurgeon(a, b, 'desc'));
         });
-        setLocalRecords((prev) => {
-          const exists = prev.some((r) => r.id === sanitizedCloud.id);
-          const next = exists
-            ? prev.map((r) => (r.id === sanitizedCloud.id ? sanitizedCloud : r))
-            : [...prev, sanitizedCloud];
-          return next.sort((a, b) => compareByDateAndSurgeon(a, b, 'desc'));
-        });
+        if (localMatchesSaved) {
+          upsertLocalRecordImmediate(sanitizedCloud, fp);
+        }
         setCloudError(null);
       })
       .catch((error) => {
+        markIdUnsynced(sanitizedCloud.id);
         logFirestoreError(error, OperationType.WRITE, `evaluations/${sanitizedCloud.id}`);
         const friendly = getFriendlyFirestoreErrorMessage(error);
         setCloudError(friendly);
@@ -1597,6 +1774,33 @@ export default function App() {
   };
 
   const flushPendingCloudSave = () => {
+    const activeForm = currentFormRef.current;
+    if (
+      dirtyFormIdRef.current === activeForm.id &&
+      activeForm.patientName.trim() &&
+      !deletedIdsRef.current.has(activeForm.id)
+    ) {
+      const fp = buildRecordFingerprint(activeForm);
+      if (lastLocalFpRef.current.get(activeForm.id) !== fp) {
+        const localOwner = userRef.current?.uid || 'local';
+        const sanitizedLocal = sanitizeEvaluationForFirestore(activeForm, localOwner);
+        upsertLocalRecordImmediate(sanitizedLocal, fp);
+        if (lastCloudFpRef.current.get(activeForm.id) !== fp) {
+          markIdUnsynced(activeForm.id);
+        }
+      }
+      const activeUser = userRef.current;
+      if (
+        activeUser &&
+        isCloudAuthorizedUser(activeUser) &&
+        activeForm.status !== 'locked' &&
+        lastCloudFpRef.current.get(activeForm.id) !== fp
+      ) {
+        pendingCloudSaveRef.current = null;
+        commitAutoSaveToCloud(activeForm, fp, activeUser);
+        return;
+      }
+    }
     const activeUser = userRef.current;
     const pending = pendingCloudSaveRef.current;
     if (!activeUser || !pending) return;
@@ -1920,17 +2124,30 @@ export default function App() {
 
       if (syncedRecords.length > 0) {
         const syncedMap = new Map(syncedRecords.map((r) => [r.id, r]));
+        syncedRecords.forEach((rec) => {
+          const fp = buildRecordFingerprint(rec);
+          lastCloudFpRef.current.set(rec.id, fp);
+          lastLocalFpRef.current.set(rec.id, fp);
+          if (
+            currentFormRef.current.id !== rec.id ||
+            buildRecordFingerprint(currentFormRef.current) === fp
+          ) {
+            clearIdUnsynced(rec.id);
+          }
+        });
         setCloudRecords((prev) => {
           const merged = prev.filter((r) => !syncedMap.has(r.id));
           return [...merged, ...syncedRecords].sort((a, b) =>
             compareByDateAndSurgeon(a, b, 'desc'),
           );
         });
-        setLocalRecords((prev) =>
-          prev
+        setLocalRecords((prev) => {
+          const next = prev
             .map((r) => syncedMap.get(r.id) ?? r)
-            .sort((a, b) => compareByDateAndSurgeon(a, b, 'desc')),
-        );
+            .sort((a, b) => compareByDateAndSurgeon(a, b, 'desc'));
+          localRecordsRef.current = next;
+          return next;
+        });
         setCloudError(null);
       }
 
@@ -1951,7 +2168,7 @@ export default function App() {
     }
   };
 
-  // Automatically upload local-only records to Cloud once after sign-in finishes loading
+  // Automatically upload local-only or locally updated records to Cloud once after sign-in finishes loading
   useEffect(() => {
     if (!authReady || !user || !isEmailVerified || isLoadingRecords || isSyncingLocal) return;
     if (unsyncedLocalRecords.length === 0) {
@@ -1985,16 +2202,12 @@ export default function App() {
         if (deletedIdsRef.current.has(targetSnapshot.id)) return;
         const sanitizedLocal = sanitizeEvaluationForFirestore(
           targetSnapshot,
-          user?.uid || 'local',
+          resolvePreservedOwnerId(targetSnapshot, user?.uid || 'local'),
         );
-        lastLocalFpRef.current.set(sanitizedLocal.id, fp);
-        setLocalRecords((prev) => {
-          const exists = prev.some((r) => r.id === sanitizedLocal.id);
-          const next = exists
-            ? prev.map((r) => (r.id === sanitizedLocal.id ? sanitizedLocal : r))
-            : [...prev, sanitizedLocal];
-          return next.sort((a, b) => compareByDateAndSurgeon(a, b, 'desc'));
-        });
+        upsertLocalRecordImmediate(sanitizedLocal, fp);
+        if (lastCloudFpRef.current.get(sanitizedLocal.id) !== fp) {
+          markIdUnsynced(sanitizedLocal.id);
+        }
       }, 250);
     }
 
@@ -2086,6 +2299,7 @@ export default function App() {
     const result = await saveEvaluationRecord(created, { silentSuccess: true });
     if (!result) return;
 
+    currentFormRef.current = result.record;
     setCurrentForm(result.record);
     setIsNewFormModalOpen(false);
     setPreOpViewMode(newFormDraft.scheduleType === 'emergency' ? 'emergency_short' : 'form');
@@ -2133,15 +2347,17 @@ export default function App() {
     try {
       if (!user || !isEmailVerified) {
         const sanitized = sanitizeEvaluationForFirestore(recordToSave, 'local');
-        lastLocalFpRef.current.set(sanitized.id, buildRecordFingerprint(sanitized));
-        setLocalRecords((prev) => {
-          const exists = prev.some((r) => r.id === sanitized.id);
-          const next = exists
-            ? prev.map((r) => (r.id === sanitized.id ? sanitized : r))
-            : [...prev, sanitized];
-          return next.sort((a, b) => compareByDateAndSurgeon(a, b, 'desc'));
-        });
-        if (currentForm.id === sanitized.id) {
+        const savedFp = buildRecordFingerprint(sanitized);
+        upsertLocalRecordImmediate(sanitized, savedFp);
+        markIdUnsynced(sanitized.id);
+        const currentMatchesSaved =
+          currentFormRef.current.id === sanitized.id &&
+          buildRecordFingerprint(currentFormRef.current) === savedFp;
+        if (currentMatchesSaved) {
+          dirtyFormIdRef.current = null;
+          firstDirtyAtRef.current = 0;
+          persistActiveDraftDirtyId(null);
+          currentFormRef.current = sanitized;
           setCurrentForm(sanitized);
         }
         if (!options?.silentSuccess) {
@@ -2155,10 +2371,15 @@ export default function App() {
 
       const preservedOwner = resolvePreservedOwnerId(recordToSave, user.uid);
       const sanitized = sanitizeEvaluationForFirestore(recordToSave, preservedOwner);
+      const savedFp = buildRecordFingerprint(sanitized);
       const docPath = `evaluations/${sanitized.id}`;
       const isExisting =
         knownCloudIdsRef.current.has(sanitized.id) ||
-        cloudRecords.some((r) => r.id === sanitized.id);
+        cloudRecordsRef.current.some((r) => r.id === sanitized.id);
+
+      // Persist immediately to localStorage before async Cloud write so edits survive any interruption
+      upsertLocalRecordImmediate(sanitized, savedFp);
+      markIdUnsynced(sanitized.id);
 
       try {
         await upsertEvaluationToCloud(sanitized, user.uid);
@@ -2168,16 +2389,19 @@ export default function App() {
           isExisting ? OperationType.UPDATE : OperationType.CREATE,
           docPath,
         );
-        // Save safe local copy so the visit still appears immediately and permanently in ทะเบียน
-        const localBackup = sanitizeEvaluationForFirestore(recordToSave, 'local');
-        setLocalRecords((prev) => {
-          const exists = prev.some((r) => r.id === localBackup.id);
-          const next = exists
-            ? prev.map((r) => (r.id === localBackup.id ? localBackup : r))
-            : [...prev, localBackup];
-          return next.sort((a, b) => compareByDateAndSurgeon(a, b, 'desc'));
-        });
-        if (currentForm.id === localBackup.id) {
+        // Keep unsynced local backup so the visit still appears immediately and permanently in ทะเบียน
+        const localBackup = sanitizeEvaluationForFirestore(recordToSave, preservedOwner);
+        const backupFp = buildRecordFingerprint(localBackup);
+        upsertLocalRecordImmediate(localBackup, backupFp);
+        markIdUnsynced(localBackup.id);
+        const currentMatchesBackup =
+          currentFormRef.current.id === localBackup.id &&
+          buildRecordFingerprint(currentFormRef.current) === backupFp;
+        if (currentMatchesBackup) {
+          dirtyFormIdRef.current = null;
+          firstDirtyAtRef.current = 0;
+          persistActiveDraftDirtyId(null);
+          currentFormRef.current = localBackup;
           setCurrentForm(localBackup);
         }
         const friendly = getFriendlyFirestoreErrorMessage(error);
@@ -2189,16 +2413,22 @@ export default function App() {
       }
 
       // Reflect saved record immediately in BOTH Cloud state and local persistent cache
-      // so saved Pre-op sheets always remain visible in ทะเบียน without moving away
-      const savedFp = buildRecordFingerprint(sanitized);
+      // so saved Pre-op / Post-op sheets always remain visible in ทะเบียน without moving away
       lastCloudFpRef.current.set(sanitized.id, savedFp);
       lastLocalFpRef.current.set(sanitized.id, savedFp);
-      if (dirtyFormIdRef.current === sanitized.id) {
+      const currentMatchesSaved =
+        currentFormRef.current.id !== sanitized.id ||
+        buildRecordFingerprint(currentFormRef.current) === savedFp;
+      if (dirtyFormIdRef.current === sanitized.id && currentMatchesSaved) {
         dirtyFormIdRef.current = null;
         firstDirtyAtRef.current = 0;
+        persistActiveDraftDirtyId(null);
       }
       if (pendingCloudSaveRef.current?.record.id === sanitized.id) {
         pendingCloudSaveRef.current = null;
+      }
+      if (currentMatchesSaved) {
+        clearIdUnsynced(sanitized.id);
       }
       setRemoteUpdateCandidate((prev) => (prev?.id === sanitized.id ? null : prev));
       setCloudRecords((prev) => {
@@ -2208,16 +2438,16 @@ export default function App() {
           : [...prev, sanitized];
         return next.sort((a, b) => compareByDateAndSurgeon(a, b, 'desc'));
       });
-      setLocalRecords((prev) => {
-        const exists = prev.some((r) => r.id === sanitized.id);
-        const next = exists
-          ? prev.map((r) => (r.id === sanitized.id ? sanitized : r))
-          : [...prev, sanitized];
-        return next.sort((a, b) => compareByDateAndSurgeon(a, b, 'desc'));
-      });
+      if (currentMatchesSaved) {
+        upsertLocalRecordImmediate(sanitized, savedFp);
+      }
       setCloudError(null);
 
-      if (currentForm.id === sanitized.id) {
+      if (
+        currentFormRef.current.id === sanitized.id &&
+        buildRecordFingerprint(currentFormRef.current) === savedFp
+      ) {
+        currentFormRef.current = sanitized;
         setCurrentForm(sanitized);
       }
       if (!options?.silentSuccess) {
@@ -2233,7 +2463,8 @@ export default function App() {
   };
 
   const handleSave = async () => {
-    if (!currentForm.patientName.trim()) {
+    const activeForm = currentFormRef.current;
+    if (!activeForm.patientName.trim()) {
       showNotice('error', 'กรุณาระบุชื่อผู้ป่วย (Name) ก่อนบันทึกข้อมูล');
       setActiveTab('form');
       setPreOpViewMode(
@@ -2242,10 +2473,17 @@ export default function App() {
       return;
     }
     const shouldShowPaperAfterSave =
-      activeTab === 'form' && preOpViewMode === 'form' && hasPartialPreOpData(currentForm);
-    const result = await saveEvaluationRecord(currentForm);
+      activeTab === 'form' && preOpViewMode === 'form' && hasPartialPreOpData(activeForm);
+    const result = await saveEvaluationRecord(activeForm);
     if (result) {
-      setCurrentForm(result.record);
+      const resultFp = buildRecordFingerprint(result.record);
+      if (
+        currentFormRef.current.id === result.record.id &&
+        buildRecordFingerprint(currentFormRef.current) === resultFp
+      ) {
+        currentFormRef.current = result.record;
+        setCurrentForm(result.record);
+      }
       if (shouldShowPaperAfterSave) {
         setPreOpViewMode('paper');
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -2255,13 +2493,21 @@ export default function App() {
 
   const handleDelete = async (recordId: string) => {
     deletedIdsRef.current.add(recordId);
+    clearIdUnsynced(recordId);
     const isInCloud =
       knownCloudIdsRef.current.has(recordId) || cloudRecords.some((r) => r.id === recordId);
 
     if (!user || !isEmailVerified || !isInCloud) {
-      setLocalRecords((prev) => prev.filter((r) => r.id !== recordId));
-      if (currentForm.id === recordId) {
-        setCurrentForm(createEmptyEvaluation(user && isEmailVerified ? user.uid : 'local'));
+      setLocalRecords((prev) => {
+        const next = prev.filter((r) => r.id !== recordId);
+        localRecordsRef.current = next;
+        return next;
+      });
+      if (currentFormRef.current.id === recordId) {
+        persistActiveDraftDirtyId(null);
+        const empty = createEmptyEvaluation(user && isEmailVerified ? user.uid : 'local');
+        currentFormRef.current = empty;
+        setCurrentForm(empty);
       }
       showNotice('success', 'ลบข้อมูลเรียบร้อย');
       return;
@@ -2275,15 +2521,23 @@ export default function App() {
       if (dirtyFormIdRef.current === recordId) {
         dirtyFormIdRef.current = null;
         firstDirtyAtRef.current = 0;
+        persistActiveDraftDirtyId(null);
       }
       if (pendingCloudSaveRef.current?.record.id === recordId) {
         pendingCloudSaveRef.current = null;
       }
       setCloudRecords((prev) => prev.filter((r) => r.id !== recordId));
-      setLocalRecords((prev) => prev.filter((r) => r.id !== recordId));
-      if (currentForm.id === recordId) {
+      setLocalRecords((prev) => {
+        const next = prev.filter((r) => r.id !== recordId);
+        localRecordsRef.current = next;
+        return next;
+      });
+      if (currentFormRef.current.id === recordId) {
         setRemoteUpdateCandidate(null);
-        setCurrentForm(createEmptyEvaluation(user.uid));
+        persistActiveDraftDirtyId(null);
+        const empty = createEmptyEvaluation(user.uid);
+        currentFormRef.current = empty;
+        setCurrentForm(empty);
       }
       showNotice('success', 'ลบข้อมูลออกจากฐานข้อมูลเรียบร้อย');
     } catch (error) {
@@ -2308,7 +2562,9 @@ export default function App() {
     };
     dirtyFormIdRef.current = null;
     firstDirtyAtRef.current = 0;
+    persistActiveDraftDirtyId(null);
     setRemoteUpdateCandidate(null);
+    currentFormRef.current = copy;
     setCurrentForm(copy);
     setPreOpViewMode('form');
     setActiveTab('form');
@@ -2317,17 +2573,32 @@ export default function App() {
 
   const handleEditRecord = (record: PreAnestheticEvaluation) => {
     flushPendingCloudSave();
-    const latestFromCloud = cloudRecordsRef.current.find((r) => r.id === record.id) ?? record;
-    const fp = buildRecordFingerprint(latestFromCloud);
-    lastLocalFpRef.current.set(latestFromCloud.id, fp);
-    if (knownCloudIdsRef.current.has(latestFromCloud.id)) {
-      lastCloudFpRef.current.set(latestFromCloud.id, fp);
+    const hasUnsyncedLocal =
+      unsyncedLocalIdsRef.current.has(record.id) ||
+      inFlightWritesRef.current.has(record.id);
+    const localMatch = localRecordsRef.current.find((r) => r.id === record.id);
+    const cloudMatch = cloudRecordsRef.current.find((r) => r.id === record.id);
+    const resolvedRecord = hasUnsyncedLocal
+      ? localMatch ?? record
+      : cloudMatch ?? localMatch ?? record;
+    const fp = buildRecordFingerprint(resolvedRecord);
+    lastLocalFpRef.current.set(resolvedRecord.id, fp);
+    if (cloudMatch && knownCloudIdsRef.current.has(cloudMatch.id)) {
+      lastCloudFpRef.current.set(cloudMatch.id, buildRecordFingerprint(cloudMatch));
     }
-    dirtyFormIdRef.current = null;
-    firstDirtyAtRef.current = 0;
+    if (hasUnsyncedLocal) {
+      dirtyFormIdRef.current = resolvedRecord.id;
+      firstDirtyAtRef.current = Date.now();
+      persistActiveDraftDirtyId(resolvedRecord.id);
+    } else {
+      dirtyFormIdRef.current = null;
+      firstDirtyAtRef.current = 0;
+      persistActiveDraftDirtyId(null);
+    }
     setRemoteUpdateCandidate(null);
-    setCurrentForm(latestFromCloud);
-    setPreOpViewMode(getDefaultPreOpViewMode(latestFromCloud));
+    currentFormRef.current = resolvedRecord;
+    setCurrentForm(resolvedRecord);
+    setPreOpViewMode(getDefaultPreOpViewMode(resolvedRecord));
     setActiveTab('form');
   };
 
@@ -2878,9 +3149,13 @@ export default function App() {
                   dirtyFormIdRef.current = null;
                   firstDirtyAtRef.current = 0;
                   pendingCloudSaveRef.current = null;
+                  persistActiveDraftDirtyId(null);
+                  clearIdUnsynced(next.id);
                   lastCloudFpRef.current.set(next.id, fp);
                   lastLocalFpRef.current.set(next.id, fp);
+                  upsertLocalRecordImmediate(next, fp);
                   setRemoteUpdateCandidate(null);
+                  currentFormRef.current = next;
                   setCurrentForm(next);
                   showNotice('success', 'โหลดข้อมูลล่าสุดจาก Cloud เรียบร้อย');
                 }}

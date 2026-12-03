@@ -2705,6 +2705,52 @@ export function isPostOpVisited(record: PreAnestheticEvaluation): boolean {
   );
 }
 
+export type PostOpExclusionReason = 'postponed' | 'not_operated' | 'future_operation';
+
+const NON_OPERATED_PRE_OP_NOT_VISITED_REASONS: ReadonlyArray<PreOpNotVisitedReasonKey> = [
+  'patient_no_show',
+  'case_cancelled',
+  'patient_not_admitted',
+  'referred_or_discharged',
+];
+
+export function getPostOpExclusionReason(
+  record: PreAnestheticEvaluation,
+  todayIso: string = getTodayIsoDate(),
+): PostOpExclusionReason | null {
+  if (isPostOpVisited(record)) {
+    return null;
+  }
+  if (isSurgeryPostponed(record)) {
+    return 'postponed';
+  }
+  if (isPreOpDraftNotVisited(record)) {
+    const reasons = record.formData?.preOpNotVisited?.reasons ?? [];
+    if (reasons.some((k) => NON_OPERATED_PRE_OP_NOT_VISITED_REASONS.includes(k))) {
+      return 'not_operated';
+    }
+  }
+  const opDate = (record.dateOfOperation || '').trim();
+  if (opDate && /^\d{4}-\d{2}-\d{2}$/.test(opDate) && opDate > todayIso) {
+    return 'future_operation';
+  }
+  return null;
+}
+
+export function isExcludedFromPostOpCount(
+  record: PreAnestheticEvaluation,
+  todayIso: string = getTodayIsoDate(),
+): boolean {
+  return getPostOpExclusionReason(record, todayIso) !== null;
+}
+
+export function isPostOpEligible(
+  record: PreAnestheticEvaluation,
+  todayIso: string = getTodayIsoDate(),
+): boolean {
+  return getPostOpExclusionReason(record, todayIso) === null;
+}
+
 function clampStr(val: unknown, maxLen: number): string {
   if (typeof val !== 'string') return '';
   return val.slice(0, maxLen);

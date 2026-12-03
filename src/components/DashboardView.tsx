@@ -11,11 +11,13 @@ import {
   generateAutoProblemEntries,
   getEffectiveEvaluationStatus,
   getEffectiveScheduleType,
-  getPostOpVisitCompleteness,
   getRecordAnesthesiaDurationMinutes,
+  getTodayIsoDate,
   inferPatientGender,
+  isPostOpEligible,
   isPostOpVisited,
   isPreOpDraftNotVisited,
+  isPreOpVisited,
   isSurgeryPostponed,
   parseAgeInYears,
   POST_OP_ALL_COMPLICATIONS,
@@ -190,6 +192,7 @@ export function DashboardView({
   onSelectRecordPostOp,
   isLoading,
 }: DashboardViewProps) {
+  const [scheduleFilter, setScheduleFilter] = useState<'ALL' | 'elective' | 'emergency'>('ALL');
   const [wardFilter, setWardFilter] = useState<string>('ALL');
   const [operationFilter, setOperationFilter] = useState<string>('ALL');
   const [asaFilter, setAsaFilter] = useState<string>('ALL');
@@ -303,6 +306,7 @@ export function DashboardView({
   );
 
   const hasActiveFilters =
+    scheduleFilter !== 'ALL' ||
     wardFilter !== 'ALL' ||
     operationFilter !== 'ALL' ||
     asaFilter !== 'ALL' ||
@@ -312,6 +316,7 @@ export function DashboardView({
     organSystemFilter !== null;
 
   const resetFilters = () => {
+    setScheduleFilter('ALL');
     setWardFilter('ALL');
     setOperationFilter('ALL');
     setAsaFilter('ALL');
@@ -321,7 +326,7 @@ export function DashboardView({
     setOrganSystemFilter(null);
   };
 
-  const baseFiltered = useMemo(() => {
+  const baseFilteredBeforeSchedule = useMemo(() => {
     return records.filter((r) => {
       const wardVal = r.ward.trim();
       if (wardFilter === UNSPECIFIED_KEY) {
@@ -341,6 +346,96 @@ export function DashboardView({
       return true;
     });
   }, [records, wardFilter, operationFilter, asaFilter]);
+
+  const baseFiltered = useMemo(() => {
+    if (scheduleFilter === 'ALL') return baseFilteredBeforeSchedule;
+    return baseFilteredBeforeSchedule.filter(
+      (r) => getEffectiveScheduleType(r) === scheduleFilter,
+    );
+  }, [baseFilteredBeforeSchedule, scheduleFilter]);
+
+  const scheduleSplit = useMemo(() => {
+    const todayIso = getTodayIsoDate();
+    const electiveList: PreAnestheticEvaluation[] = [];
+    const emergencyList: PreAnestheticEvaluation[] = [];
+    for (const r of baseFilteredBeforeSchedule) {
+      if (getEffectiveScheduleType(r) === 'emergency') {
+        emergencyList.push(r);
+      } else {
+        electiveList.push(r);
+      }
+    }
+
+    const summarizeGroup = (groupRecords: PreAnestheticEvaluation[]) => {
+      const total = groupRecords.length;
+      let preOpVisited = 0;
+      let preOpNotVisited = 0;
+      let preOpPending = 0;
+      let postOpDone = 0;
+      let postOpTarget = 0;
+      let highRiskAsa = 0;
+      let difficultAirway = 0;
+      let postponed = 0;
+      let complications = 0;
+
+      for (const r of groupRecords) {
+        const preDone = isPreOpVisited(r);
+        const preNot = isPreOpDraftNotVisited(r);
+        if (preDone) preOpVisited += 1;
+        else if (preNot) preOpNotVisited += 1;
+        else preOpPending += 1;
+
+        if (isPostOpVisited(r)) postOpDone += 1;
+        if (isPostOpEligible(r, todayIso)) postOpTarget += 1;
+        if (['III', 'IV', 'V', 'VI'].includes(r.asaClass)) highRiskAsa += 1;
+        if (r.expectedDifficultAirway) difficultAirway += 1;
+        if (isSurgeryPostponed(r)) postponed += 1;
+        if (r.hasComplication) complications += 1;
+      }
+
+      return {
+        total,
+        preOpVisited,
+        preOpPending,
+        preOpNotVisited,
+        preOpPct: total > 0 ? Math.round((preOpVisited / total) * 1000) / 10 : 0,
+        postOpDone,
+        postOpTarget,
+        postOpPct: postOpTarget > 0 ? Math.round((postOpDone / postOpTarget) * 1000) / 10 : 0,
+        highRiskAsa,
+        difficultAirway,
+        postponed,
+        complications,
+      };
+    };
+
+    const elective = summarizeGroup(electiveList);
+    const emergency = summarizeGroup(emergencyList);
+    const total = elective.total + emergency.total;
+    const segments: DonutSegment[] = [
+      {
+        key: 'elective',
+        label: 'Elective (ตารางปกติ)',
+        value: elective.total,
+        color: '#72b1e4',
+      },
+      {
+        key: 'emergency',
+        label: 'Emergency (E / ฉุกเฉิน)',
+        value: emergency.total,
+        color: '#c98392',
+      },
+    ];
+
+    return {
+      total,
+      elective,
+      emergency,
+      electiveSharePct: total > 0 ? Math.round((elective.total / total) * 1000) / 10 : 0,
+      emergencySharePct: total > 0 ? Math.round((emergency.total / total) * 1000) / 10 : 0,
+      segments,
+    };
+  }, [baseFilteredBeforeSchedule]);
 
   const baseOrganSummary = useMemo(() => buildOrganSystemSummary(baseFiltered), [baseFiltered]);
 
@@ -421,15 +516,13 @@ export function DashboardView({
     const mallampatiHigh = filtered.filter((r) =>
       ['III', 'IV'].includes(r.formData.physicalExam.mallampatiClass),
     ).length;
-    const postOpDone = filtered.filter(
-      (r) =>
-        isPostOpVisited(r) ||
-        getPostOpVisitCompleteness(
-          r.formData?.postAnesthesia,
-          r.formData?.postOpComplication,
-        ).isComplete,
-    ).length;
-    const postOpPending = total - postOpDone;
+    const todayIso = getTodayIsoDate();
+    const postOpDone = filtered.filter((r) => isPostOpVisited(r)).length;
+    const postOpTargetCount = filtered.filter((r) => isPostOpEligible(r, todayIso)).length;
+    const postOpExcludedCount = Math.max(0, total - postOpTargetCount);
+    const postOpPending = Math.max(0, postOpTargetCount - postOpDone);
+    const postOpPct =
+      postOpTargetCount > 0 ? Math.round((postOpDone / postOpTargetCount) * 1000) / 10 : 0;
     const complications = filtered.filter((r) => r.hasComplication).length;
 
     let prcUnits = 0;
@@ -1143,7 +1236,10 @@ export function DashboardView({
       highRiskAsa,
       difficultAirway,
       postOpDone,
+      postOpTargetCount,
+      postOpExcludedCount,
       postOpPending,
+      postOpPct,
       complications,
       prcUnits,
       ffpUnits,
@@ -1216,6 +1312,33 @@ export function DashboardView({
       {/* Filter & Export Bar */}
       <div className="no-print bg-white border border-pborder rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
+          <div className="inline-flex items-center rounded-lg border border-pborder bg-slate-50 p-0.5 text-xs">
+            {(
+              [
+                { key: 'ALL', label: `ทุกเคส (${scheduleSplit.total})` },
+                { key: 'elective', label: `Elective (${scheduleSplit.elective.total})` },
+                { key: 'emergency', label: `Emergency (${scheduleSplit.emergency.total})` },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.key}
+                type="button"
+                onClick={() => setScheduleFilter(opt.key)}
+                className={`px-2.5 py-1 rounded-md font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  scheduleFilter === opt.key
+                    ? opt.key === 'emergency'
+                      ? 'bg-prose-600 text-white shadow-2xs font-semibold'
+                      : opt.key === 'elective'
+                        ? 'bg-pblue-600 text-white shadow-2xs font-semibold'
+                        : 'bg-white text-[#243040] shadow-2xs font-semibold'
+                    : 'text-slate-600 hover:text-[#243040]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
           <label className="inline-flex items-center gap-2 text-xs">
             <span className="font-medium text-slate-600 whitespace-nowrap">หอผู้ป่วย (Ward)</span>
             <select
@@ -1305,12 +1428,39 @@ export function DashboardView({
       {/* KPI Row — 6 Soft Pastel-Tinted Cards (Sky Blue, Butter Yellow, Old Rose, Mint Green, Blossom Pink, Warm Cream) */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
         <div className="bg-pblue-50/80 border border-pblue-200 rounded-xl p-4">
-          <div className="text-xs font-medium text-pblue-800/85">จำนวนผู้ป่วยประเมินทั้งหมด</div>
+          <div className="flex items-center justify-between gap-1 text-xs font-medium text-pblue-800/85">
+            <span>จำนวนผู้ป่วยประเมินทั้งหมด</span>
+            {scheduleFilter !== 'ALL' && (
+              <span className="px-1.5 py-0.5 rounded bg-white/80 border border-pblue-200 text-[10px] font-semibold">
+                {scheduleFilter === 'elective' ? 'Elective' : 'Emergency'}
+              </span>
+            )}
+          </div>
           <div className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-pblue-800">
             {stats.total}
           </div>
-          <div className="mt-1 text-xs text-slate-600 tabular-nums">
-            Elective: {stats.electiveCount} · Emergency (E): {stats.emergencyCount} ราย
+          <div className="mt-1 text-xs text-slate-600 tabular-nums flex flex-wrap items-center gap-1">
+            <button
+              type="button"
+              onClick={() =>
+                setScheduleFilter((prev) => (prev === 'elective' ? 'ALL' : 'elective'))
+              }
+              className="hover:underline text-pblue-800 font-medium"
+              title="คลิกเพื่อกรองเฉพาะ Elective"
+            >
+              Elective: {stats.electiveCount}
+            </button>
+            <span>·</span>
+            <button
+              type="button"
+              onClick={() =>
+                setScheduleFilter((prev) => (prev === 'emergency' ? 'ALL' : 'emergency'))
+              }
+              className="hover:underline text-prose-800 font-medium"
+              title="คลิกเพื่อกรองเฉพาะ Emergency"
+            >
+              Emergency (E): {stats.emergencyCount} ราย
+            </button>
           </div>
         </div>
 
@@ -1336,12 +1486,22 @@ export function DashboardView({
 
         <div className="bg-pgreen-50/85 border border-pgreen-200 rounded-xl p-4">
           <div className="text-xs font-medium text-pgreen-800/90">Post-Op &amp; Complication</div>
-          <div className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-pgreen-800">
-            {stats.postOpDone}
-            <span className="text-sm font-normal text-slate-500"> / {stats.total}</span>
+          <div className="mt-1.5 flex items-baseline gap-1.5">
+            <span className="text-2xl font-bold font-mono tabular-nums text-pgreen-800">
+              {stats.postOpDone}
+              <span className="text-sm font-normal text-slate-500"> / {stats.postOpTargetCount}</span>
+            </span>
+            {stats.postOpTargetCount > 0 && (
+              <span className="text-xs font-semibold font-mono tabular-nums text-pgreen-800/85">
+                ({stats.postOpPct % 1 === 0 ? stats.postOpPct.toFixed(0) : stats.postOpPct.toFixed(1)}%)
+              </span>
+            )}
           </div>
           <div className="mt-1 text-xs text-slate-600 tabular-nums">
             รอเยี่ยมหลังผ่าตัด: {stats.postOpPending} · แทรกซ้อน: {stats.complications}
+            {stats.postOpExcludedCount > 0 && (
+              <span className="text-slate-500"> · ไม่นับเลื่อน/รอผ่าตัด {stats.postOpExcludedCount}</span>
+            )}
           </div>
         </div>
 
@@ -1366,6 +1526,158 @@ export function DashboardView({
           </div>
           <div className="mt-1 text-xs text-slate-600 tabular-nums">
             เลื่อน {stats.postponementSummary.ratePct}% · ฉบับร่าง {stats.preOpDraftSummary.totalDrafts} ราย
+          </div>
+        </div>
+      </div>
+
+      {/* Pre-op Forms Split: Elective vs Emergency */}
+      <div className="bg-white border border-pborder rounded-xl p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-slate-100">
+          <div>
+            <h3 className="text-sm font-semibold text-[#243040]">
+              สรุปใบเยี่ยม Pre-op แยกประเภทผ่าตัด (Elective vs Emergency)
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              เปรียบเทียบสัดส่วนใบ Pre-op สถานะการเยี่ยม ความเสี่ยง (ASA III–VI / DA) และการเยี่ยม Post-op · คลิกการ์ดเพื่อกรองดูข้อมูลทั้งแดชบอร์ด
+            </p>
+          </div>
+          <div className="flex items-center gap-2 text-xs">
+            <span className="font-mono tabular-nums text-slate-600">
+              รวม <strong className="text-[#243040]">{scheduleSplit.total}</strong> ใบ
+            </span>
+            {scheduleFilter !== 'ALL' && (
+              <button
+                type="button"
+                onClick={() => setScheduleFilter('ALL')}
+                className="no-print px-2.5 py-1 rounded-md border border-pborder bg-slate-50 hover:bg-slate-100 text-xs font-medium text-[#243040] transition-colors whitespace-nowrap"
+              >
+                แสดงทุกเคส
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+          <div className="lg:col-span-5">
+            <DonutChart
+              segments={scheduleSplit.segments}
+              total={scheduleSplit.total}
+              centerLabel="ใบ Pre-op ทั้งหมด"
+            />
+          </div>
+
+          <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {(
+              [
+                {
+                  key: 'elective' as const,
+                  title: 'Elective (ผ่าตัดตามตาราง)',
+                  data: scheduleSplit.elective,
+                  sharePct: scheduleSplit.electiveSharePct,
+                  cardBg: 'bg-pblue-50/60',
+                  borderCls: 'border-pblue-200',
+                  activeRing: 'ring-2 ring-pblue-400 border-pblue-400 bg-pblue-50/90',
+                  titleText: 'text-pblue-900',
+                  badgeCls: 'bg-white border-pblue-200 text-pblue-800',
+                  barColor: 'bg-pblue-500',
+                  trackBg: 'bg-pblue-100',
+                },
+                {
+                  key: 'emergency' as const,
+                  title: 'Emergency (E / ฉุกเฉิน)',
+                  data: scheduleSplit.emergency,
+                  sharePct: scheduleSplit.emergencySharePct,
+                  cardBg: 'bg-prose-50/60',
+                  borderCls: 'border-prose-200',
+                  activeRing: 'ring-2 ring-prose-400 border-prose-400 bg-prose-50/90',
+                  titleText: 'text-prose-900',
+                  badgeCls: 'bg-white border-prose-200 text-prose-800',
+                  barColor: 'bg-prose-500',
+                  trackBg: 'bg-prose-100',
+                },
+              ] as const
+            ).map((grp) => {
+              const isSelected = scheduleFilter === grp.key;
+              return (
+                <button
+                  key={grp.key}
+                  type="button"
+                  onClick={() =>
+                    setScheduleFilter((prev) => (prev === grp.key ? 'ALL' : grp.key))
+                  }
+                  className={`text-left rounded-xl border p-4 space-y-3 transition-all cursor-pointer ${
+                    isSelected
+                      ? grp.activeRing
+                      : `${grp.cardBg} ${grp.borderCls} hover:brightness-[0.98]`
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className={`text-xs font-bold ${grp.titleText}`}>{grp.title}</div>
+                      <div className="mt-1 flex items-baseline gap-1.5 font-mono tabular-nums">
+                        <span className={`text-2xl font-bold ${grp.titleText}`}>
+                          {grp.data.total}
+                        </span>
+                        <span className="text-xs text-slate-600">
+                          ใบ ({grp.sharePct.toFixed(1)}%)
+                        </span>
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold whitespace-nowrap ${grp.badgeCls}`}
+                    >
+                      {isSelected ? 'กำลังกรองอยู่ ✓' : 'คลิกกรองกลุ่มนี้'}
+                    </span>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px] font-mono tabular-nums">
+                      <span className="font-sans font-medium text-slate-700">
+                        เยี่ยม Pre-op แล้ว
+                      </span>
+                      <span className="font-semibold text-[#243040]">
+                        {grp.data.preOpVisited}/{grp.data.total} ({grp.data.preOpPct.toFixed(1)}%)
+                      </span>
+                    </div>
+                    <div className={`h-1.5 rounded-full overflow-hidden ${grp.trackBg}`}>
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${grp.barColor}`}
+                        style={{ width: `${Math.min(100, grp.data.preOpPct)}%` }}
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-600 tabular-nums pt-0.5">
+                      <span>รอเยี่ยม: {grp.data.preOpPending}</span>
+                      <span>ไม่ได้เยี่ยม: {grp.data.preOpNotVisited}</span>
+                      <span>เลื่อน: {grp.data.postponed}</span>
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-slate-200/70 grid grid-cols-3 gap-2 text-[11px] tabular-nums">
+                    <div>
+                      <div className="text-slate-500">Post-op</div>
+                      <div className="font-mono font-semibold text-pgreen-800">
+                        {grp.data.postOpDone}/{grp.data.postOpTarget}
+                        {grp.data.postOpTarget > 0
+                          ? ` (${grp.data.postOpPct.toFixed(0)}%)`
+                          : ''}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-slate-500">ASA III–VI</div>
+                      <div className="font-mono font-semibold text-[#243040]">
+                        {grp.data.highRiskAsa} ราย
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-slate-500">DA / Comp</div>
+                      <div className="font-mono font-semibold text-[#243040]">
+                        {grp.data.difficultAirway} / {grp.data.complications}
+                      </div>
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>

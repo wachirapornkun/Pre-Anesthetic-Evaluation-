@@ -40,9 +40,11 @@ import {
   formatWardWithBed,
   getEffectiveEvaluationStatus,
   getEffectiveScheduleType,
+  getPostOpExclusionReason,
   getPostOpVisitCompleteness,
   getRecordAnesthesiaDurationMinutes,
   getTodayIsoDate,
+  isPostOpEligible,
   isPostOpVisited,
   isPreOpDraftNotVisited,
   isPreOpVisited,
@@ -339,6 +341,9 @@ export function RegistryView({
     let postponed = 0;
     let preOpDone = 0;
     let postOpDone = 0;
+    let postOpTarget = 0;
+    let postOpPending = 0;
+    let postOpExcluded = 0;
     let bothDone = 0;
     let todayCount = 0;
     let tomorrowCount = 0;
@@ -355,6 +360,7 @@ export function RegistryView({
       }
       const preDone = isPreOpVisited(r);
       const postDone = isPostOpVisited(r);
+      const postEligible = isPostOpEligible(r, today);
       const isMarkedNotVisited = isPreOpDraftNotVisited(r);
 
       if (!preDone && !isMarkedNotVisited) draft += 1;
@@ -362,6 +368,12 @@ export function RegistryView({
       if (isSurgeryPostponed(r)) postponed += 1;
       if (preDone) preOpDone += 1;
       if (postDone) postOpDone += 1;
+      if (postEligible) {
+        postOpTarget += 1;
+        if (!postDone) postOpPending += 1;
+      } else {
+        postOpExcluded += 1;
+      }
       if (preDone && postDone) bothDone += 1;
     }
 
@@ -372,7 +384,9 @@ export function RegistryView({
       postponed,
       preOpDone,
       postOpDone,
-      notPostOp: records.length - postOpDone,
+      postOpTarget,
+      postOpExcluded,
+      notPostOp: postOpPending,
       bothDone,
       todayCount,
       tomorrowCount,
@@ -397,7 +411,7 @@ export function RegistryView({
       if (statusFilter === 'not_visited' && !isMarkedNotVisited) return false;
       if (statusFilter === 'postponed' && !isSurgeryPostponed(r)) return false;
       if (statusFilter === 'evaluated' && !preDone) return false;
-      if (statusFilter === 'not_post_op' && postDone) return false;
+      if (statusFilter === 'not_post_op' && (postDone || !isPostOpEligible(r, today))) return false;
       if (statusFilter === 'post_op_completed' && !postDone) return false;
       if (statusFilter === 'both_done' && !(preDone && postDone)) return false;
 
@@ -506,28 +520,37 @@ export function RegistryView({
     let preDone = 0;
     let preNotVisited = 0;
     let postDone = 0;
+    let postTarget = 0;
+    let postExcluded = 0;
     let bothDone = 0;
     let completenessSum = 0;
     for (const r of filtered) {
       const pre = isPreOpVisited(r);
       const post = isPostOpVisited(r);
+      const postEligible = isPostOpEligible(r, today);
       if (pre) preDone += 1;
       else if (isPreOpDraftNotVisited(r)) preNotVisited += 1;
       if (post) postDone += 1;
+      if (postEligible) postTarget += 1;
+      else postExcluded += 1;
       if (pre && post) bothDone += 1;
       completenessSum += computeClinicalSummary(r).completenessPercent;
     }
+    const postPct = postTarget > 0 ? Math.round((postDone / postTarget) * 1000) / 10 : 0;
     return {
       total: filtered.length,
       preDone,
       prePending: filtered.length - preDone - preNotVisited,
       preNotVisited,
       postDone,
-      postPending: filtered.length - postDone,
+      postTarget,
+      postExcluded,
+      postPending: Math.max(0, postTarget - postDone),
+      postPct,
       bothDone,
       avgCompleteness: filtered.length > 0 ? Math.round(completenessSum / filtered.length) : 0,
     };
-  }, [filtered]);
+  }, [filtered, today]);
 
   const showWardSubgroups = sortMode === 'op_ward_desc' || sortMode === 'op_ward_asc';
   const showSurgeonSubgroups = sortMode === 'op_surgeon_desc' || sortMode === 'op_surgeon_asc';
@@ -548,8 +571,9 @@ export function RegistryView({
       items,
       preDone: items.filter((r) => isPreOpVisited(r)).length,
       postDone: items.filter((r) => isPostOpVisited(r)).length,
+      postTarget: items.filter((r) => isPostOpEligible(r, today)).length,
     }));
-  }, [filtered, sortMode]);
+  }, [filtered, sortMode, today]);
 
   const groupedByDate = useMemo(() => {
     if (sortMode === 'updated' || sortMode === 'ward_name') return null;
@@ -621,12 +645,14 @@ export function RegistryView({
         const wardTitle = wKey === '__UNSPECIFIED__' ? 'ไม่ระบุหอผู้ป่วย' : wKey;
         const preCount = sortedItems.filter((r) => isPreOpVisited(r)).length;
         const postCount = sortedItems.filter((r) => isPostOpVisited(r)).length;
+        const postTargetCount = sortedItems.filter((r) => isPostOpEligible(r, today)).length;
 
         const rowsHtml = sortedItems
           .map((r, i) => {
             const preDone = isPreOpVisited(r);
             const preNot = isPreOpDraftNotVisited(r);
             const postDone = isPostOpVisited(r);
+            const postExclusion = getPostOpExclusionReason(r, today);
             const postDate =
               (r.formData?.postAnesthesia?.visitDate || '').trim() ||
               (r.formData?.postOpComplication?.postOpDate || '').trim();
@@ -641,6 +667,12 @@ export function RegistryView({
               ? `<span style="color:#047857;font-weight:700;">☑ เยี่ยมแล้ว</span>${
                   postDate ? `<br/><span style="font-size:10px;color:#475569;">${escapeHtml(formatShortThaiDate(postDate))}</span>` : ''
                 }`
+              : postExclusion === 'postponed'
+              ? `<span style="color:#b45309;font-weight:600;">⏸ เลื่อนผ่าตัด</span>`
+              : postExclusion === 'not_operated'
+              ? `<span style="color:#be123c;font-weight:600;">✕ ไม่ได้ผ่าตัด</span>`
+              : postExclusion === 'future_operation'
+              ? `<span style="color:#64748b;font-weight:600;">⏳ รอผ่าตัด</span>`
               : `<span style="color:#475569;">☐ ยังไม่เยี่ยม</span>`;
 
             return `<tr>
@@ -661,7 +693,7 @@ export function RegistryView({
         return `<div style="margin-bottom:14px;break-inside:avoid;">
           <div style="background:#f1f5f9;border:1px solid #cbd5e1;border-bottom:none;padding:6px 10px;font-weight:700;font-size:12px;display:flex;justify-content:space-between;">
             <span>หอผู้ป่วย: ${escapeHtml(wardTitle)} (${sortedItems.length} ราย)</span>
-            <span style="font-weight:600;color:#334155;">Pre-op ${preCount}/${sortedItems.length} · Post-op ${postCount}/${sortedItems.length}</span>
+            <span style="font-weight:600;color:#334155;">Pre-op ${preCount}/${sortedItems.length} · Post-op ${postCount}/${postTargetCount}</span>
           </div>
           <table>
             <thead>
@@ -698,7 +730,7 @@ export function RegistryView({
 <body>
   <h1>เช็คลิสต์ตรวจสอบการเยี่ยมผู้ป่วย (Pre-op / Post-op) — แยกตามหอผู้ป่วย</h1>
   <div class="meta">
-    <span>ทั้งหมด ${filteredChecklistSummary.total} ราย · เยี่ยม Pre-op แล้ว ${filteredChecklistSummary.preDone}/${filteredChecklistSummary.total} · เยี่ยม Post-op แล้ว ${filteredChecklistSummary.postDone}/${filteredChecklistSummary.total}</span>
+    <span>ทั้งหมด ${filteredChecklistSummary.total} ราย · เยี่ยม Pre-op แล้ว ${filteredChecklistSummary.preDone}/${filteredChecklistSummary.total} · เยี่ยม Post-op แล้ว ${filteredChecklistSummary.postDone}/${filteredChecklistSummary.postTarget}${filteredChecklistSummary.postExcluded > 0 ? ` (ไม่นับเลื่อน/รอผ่าตัด ${filteredChecklistSummary.postExcluded})` : ''}</span>
     <span>พิมพ์เมื่อ: ${escapeHtml(formatShortThaiDate(today))}</span>
   </div>
   ${sectionsHtml}
@@ -1006,7 +1038,18 @@ export function RegistryView({
           </div>
           {filtered.length > 0 && (
             <div className="text-[11px] font-mono tabular-nums text-slate-600 whitespace-nowrap">
-              ในรายการนี้: Pre-op <strong className="text-emerald-700">{filteredChecklistSummary.preDone}</strong>/{filteredChecklistSummary.total} · Post-op <strong className="text-emerald-700">{filteredChecklistSummary.postDone}</strong>/{filteredChecklistSummary.total} · ความสมบูรณ์เฉลี่ย <strong className="text-pblue-800">{filteredChecklistSummary.avgCompleteness}%</strong>
+              ในรายการนี้: Pre-op <strong className="text-emerald-700">{filteredChecklistSummary.preDone}</strong>/{filteredChecklistSummary.total} · Post-op <strong className="text-emerald-700">{filteredChecklistSummary.postDone}</strong>/{filteredChecklistSummary.postTarget}
+              {filteredChecklistSummary.postTarget > 0
+                ? ` (${
+                    filteredChecklistSummary.postPct % 1 === 0
+                      ? filteredChecklistSummary.postPct.toFixed(0)
+                      : filteredChecklistSummary.postPct.toFixed(1)
+                  }%)`
+                : ''}
+              {filteredChecklistSummary.postExcluded > 0
+                ? ` (ไม่นับเลื่อน/รอผ่าตัด ${filteredChecklistSummary.postExcluded})`
+                : ''}{' '}
+              · ความสมบูรณ์เฉลี่ย <strong className="text-pblue-800">{filteredChecklistSummary.avgCompleteness}%</strong>
             </div>
           )}
         </div>
@@ -1398,6 +1441,7 @@ export function RegistryView({
                     const preOpDone = isPreOpVisited(r);
                     const preOpNotVisited = isPreOpDraftNotVisited(r);
                     const postOpDone = isPostOpVisited(r);
+                    const postExclusionReason = getPostOpExclusionReason(r, today);
                     const postOp = getPostOpVisitCompleteness(
                       r.formData?.postAnesthesia,
                       r.formData?.postOpComplication,
@@ -1601,6 +1645,33 @@ export function RegistryView({
                               <Square className="w-3.5 h-3.5 text-amber-500 shrink-0" />
                               ไม่ครบ {postOp.filledCount}/{postOp.totalRequired}
                             </button>
+                          ) : postExclusionReason === 'postponed' ? (
+                            <button
+                              type="button"
+                              onClick={() => (onOpenPostOp ? onOpenPostOp(r) : onEdit(r))}
+                              title="เลื่อนผ่าตัด (ไม่นับใน % Post-op) · คลิกเพื่อเปิดบันทึก Post-op"
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-amber-200/80 bg-amber-50/70 text-amber-800 font-medium hover:bg-amber-100 transition-colors"
+                            >
+                              เลื่อนผ่าตัด
+                            </button>
+                          ) : postExclusionReason === 'not_operated' ? (
+                            <button
+                              type="button"
+                              onClick={() => (onOpenPostOp ? onOpenPostOp(r) : onEdit(r))}
+                              title="ไม่ได้เข้ารับการผ่าตัด (ไม่นับใน % Post-op) · คลิกเพื่อเปิดบันทึก Post-op"
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-rose-200/80 bg-rose-50/70 text-rose-800 font-medium hover:bg-rose-100 transition-colors"
+                            >
+                              ไม่ได้ผ่าตัด
+                            </button>
+                          ) : postExclusionReason === 'future_operation' ? (
+                            <button
+                              type="button"
+                              onClick={() => (onOpenPostOp ? onOpenPostOp(r) : onEdit(r))}
+                              title="ยังไม่ถึงวันผ่าตัด (ไม่นับเป็นขาดเยี่ยม Post-op) · คลิกเพื่อเปิดบันทึก Post-op"
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-slate-200 bg-slate-50 text-slate-500 font-medium hover:bg-emerald-50 hover:border-emerald-200 hover:text-emerald-800 transition-colors"
+                            >
+                              รอผ่าตัด
+                            </button>
                           ) : (
                             <button
                               type="button"
@@ -1749,12 +1820,12 @@ export function RegistryView({
                                 <span className="text-slate-300">·</span>
                                 <span
                                   className={
-                                    wGrp.postDone === wGrp.items.length
+                                    wGrp.postTarget > 0 && wGrp.postDone === wGrp.postTarget
                                       ? 'text-emerald-700 font-semibold'
                                       : 'text-slate-600 font-semibold'
                                   }
                                 >
-                                  Post-op {wGrp.postDone}/{wGrp.items.length}
+                                  Post-op {wGrp.postDone}/{wGrp.postTarget}
                                 </span>
                               </div>
                             </div>
@@ -1776,6 +1847,8 @@ export function RegistryView({
                       : formatThaiScheduleDate(group.date);
                     const preDoneInGroup = group.items.filter((i) => isPreOpVisited(i)).length;
                     const postDoneInGroup = group.items.filter((i) => isPostOpVisited(i)).length;
+                    const postTargetInGroup = group.items.filter((i) => isPostOpEligible(i, today)).length;
+                    const postExcludedInGroup = group.items.length - postTargetInGroup;
 
                     return (
                       <React.Fragment key={group.date}>
@@ -1817,12 +1890,13 @@ export function RegistryView({
                                   {' · '}
                                   <span
                                     className={
-                                      postDoneInGroup === group.items.length
+                                      postTargetInGroup > 0 && postDoneInGroup === postTargetInGroup
                                         ? 'text-emerald-700 font-semibold'
                                         : 'text-slate-700 font-semibold'
                                     }
                                   >
-                                    Post-op {postDoneInGroup}/{group.items.length}
+                                    Post-op {postDoneInGroup}/{postTargetInGroup}
+                                    {postExcludedInGroup > 0 ? ` (ไม่นับเลื่อน/รอผ่าตัด ${postExcludedInGroup})` : ''}
                                   </span>
                                 </span>
                               </div>
@@ -1859,6 +1933,7 @@ export function RegistryView({
                           ? group.wardGroups.map((wGrp) => {
                               const wPreDone = wGrp.items.filter((i) => isPreOpVisited(i)).length;
                               const wPostDone = wGrp.items.filter((i) => isPostOpVisited(i)).length;
+                              const wPostTarget = wGrp.items.filter((i) => isPostOpEligible(i, today)).length;
                               return (
                                 <React.Fragment key={`${group.date}__ward__${wGrp.ward}`}>
                                   <tr className="bg-emerald-50/45 border-t border-emerald-100">
@@ -1886,12 +1961,12 @@ export function RegistryView({
                                           <span>·</span>
                                           <span
                                             className={
-                                              wPostDone === wGrp.items.length
+                                              wPostTarget > 0 && wPostDone === wPostTarget
                                                 ? 'text-emerald-700 font-semibold'
                                                 : 'text-slate-600'
                                             }
                                           >
-                                            Post {wPostDone}/{wGrp.items.length}
+                                            Post {wPostDone}/{wPostTarget}
                                           </span>
                                         </div>
                                       </div>
@@ -1905,6 +1980,7 @@ export function RegistryView({
                           ? group.surgeonGroups.map((sGrp) => {
                               const sPreDone = sGrp.items.filter((i) => isPreOpVisited(i)).length;
                               const sPostDone = sGrp.items.filter((i) => isPostOpVisited(i)).length;
+                              const sPostTarget = sGrp.items.filter((i) => isPostOpEligible(i, today)).length;
                               return (
                                 <React.Fragment key={`${group.date}__${sGrp.surgeon}`}>
                                   <tr className="bg-slate-50/70 border-t border-slate-200/80">
@@ -1918,7 +1994,7 @@ export function RegistryView({
                                           <span className="text-slate-500 tabular-nums">
                                             · {sGrp.items.length} เคส (Pre-op {sPreDone}/
                                             {sGrp.items.length} · Post-op {sPostDone}/
-                                            {sGrp.items.length})
+                                            {sPostTarget})
                                           </span>
                                         </div>
                                         {!isUnspecified &&

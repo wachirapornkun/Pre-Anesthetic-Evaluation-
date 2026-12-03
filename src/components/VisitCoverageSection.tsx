@@ -14,9 +14,12 @@ import {
   formatPreOpNotVisitedReasons,
   formatThaiScheduleDate,
   getEffectiveScheduleType,
+  getPostOpExclusionReason,
+  getTodayIsoDate,
   isPostOpVisited,
   isPreOpDraftNotVisited,
   isPreOpVisited,
+  PostOpExclusionReason,
   PreAnestheticEvaluation,
 } from '../types/evaluation';
 
@@ -158,6 +161,8 @@ interface DailyCaseRow {
   preVisited: boolean;
   preExplicitNotVisited: boolean;
   postVisited: boolean;
+  postOpEligible: boolean;
+  postOpExclusionReason: PostOpExclusionReason | null;
 }
 
 interface DailyVisitBucket {
@@ -173,6 +178,8 @@ interface DailyVisitBucket {
   preOpVisited: number;
   preOpNotVisitedExplicit: number;
   preOpPending: number;
+  postOpTargetCases: number;
+  postOpExcludedCount: number;
   postOpVisited: number;
   postOpPending: number;
   preOpPct: number;
@@ -193,6 +200,8 @@ interface MonthlyVisitSummaryPoint {
   emergencyCount: number;
   preOpVisited: number;
   preOpPending: number;
+  postOpTargetCases: number;
+  postOpExcludedCount: number;
   postOpVisited: number;
   postOpPending: number;
   preOpPct: number;
@@ -222,6 +231,7 @@ export function VisitCoverageSection({
   }, [records, scheduleScope]);
 
   const { dailyBucketsAll, monthlyAll, availableYears } = useMemo(() => {
+    const todayIso = getTodayIsoDate();
     const dayMap = new Map<string, DailyCaseRow[]>();
     scopedRecords.forEach((r) => {
       const dayKey = extractDayKey(r);
@@ -229,6 +239,8 @@ export function VisitCoverageSection({
       const preVisited = isPreOpVisited(r);
       const preExplicitNotVisited = isPreOpDraftNotVisited(r);
       const postVisited = isPostOpVisited(r);
+      const postOpExclusionReason = getPostOpExclusionReason(r, todayIso);
+      const postOpEligible = postOpExclusionReason === null;
       const arr = dayMap.get(dayKey);
       const item: DailyCaseRow = {
         record: r,
@@ -236,6 +248,8 @@ export function VisitCoverageSection({
         preVisited,
         preExplicitNotVisited,
         postVisited,
+        postOpEligible,
+        postOpExclusionReason,
       };
       if (arr) arr.push(item);
       else dayMap.set(dayKey, [item]);
@@ -250,8 +264,8 @@ export function VisitCoverageSection({
       .map(([dayKey, cases]) => {
         // Put incomplete cases at the top inside expanded view so missing visits stand out immediately
         const sortedCases = [...cases].sort((a, b) => {
-          const aMissing = (!a.preVisited ? 2 : 0) + (!a.postVisited ? 1 : 0);
-          const bMissing = (!b.preVisited ? 2 : 0) + (!b.postVisited ? 1 : 0);
+          const aMissing = (!a.preVisited ? 2 : 0) + (!a.postVisited && a.postOpEligible ? 1 : 0);
+          const bMissing = (!b.preVisited ? 2 : 0) + (!b.postVisited && b.postOpEligible ? 1 : 0);
           if (bMissing !== aMissing) return bMissing - aMissing;
           return (a.record.patientName || '').localeCompare(b.record.patientName || '', 'th');
         });
@@ -260,13 +274,15 @@ export function VisitCoverageSection({
         const electiveCount = totalCases - emergencyCount;
         const preOpVisited = sortedCases.filter((c) => c.preVisited).length;
         const preOpNotVisitedExplicit = sortedCases.filter((c) => c.preExplicitNotVisited).length;
+        const postOpTargetCases = sortedCases.filter((c) => c.postOpEligible).length;
+        const postOpExcludedCount = Math.max(0, totalCases - postOpTargetCases);
         const postOpVisited = sortedCases.filter((c) => c.postVisited).length;
         const preOpPending = totalCases - preOpVisited;
-        const postOpPending = totalCases - postOpVisited;
+        const postOpPending = Math.max(0, postOpTargetCases - postOpVisited);
         const preOpPct =
           totalCases > 0 ? Math.round((preOpVisited / totalCases) * 1000) / 10 : 0;
         const postOpPct =
-          totalCases > 0 ? Math.round((postOpVisited / totalCases) * 1000) / 10 : 0;
+          postOpTargetCases > 0 ? Math.round((postOpVisited / postOpTargetCases) * 1000) / 10 : 0;
         const monthKey = dayKey === 'UNDATED' ? 'UNDATED' : dayKey.slice(0, 7);
         const year = dayKey === 'UNDATED' ? 'UNDATED' : dayKey.slice(0, 4);
         const dayMeta = formatThaiDayCompact(dayKey);
@@ -284,11 +300,13 @@ export function VisitCoverageSection({
           preOpVisited,
           preOpNotVisitedExplicit,
           preOpPending,
+          postOpTargetCases,
+          postOpExcludedCount,
           postOpVisited,
           postOpPending,
           preOpPct,
           postOpPct,
-          isComplete: totalCases > 0 && preOpVisited === totalCases && postOpVisited === totalCases,
+          isComplete: totalCases > 0 && preOpPending === 0 && postOpPending === 0,
           cases: sortedCases,
         };
       });
@@ -315,13 +333,15 @@ export function VisitCoverageSection({
         const electiveCount = days.reduce((s, d) => s + d.electiveCount, 0);
         const emergencyCount = days.reduce((s, d) => s + d.emergencyCount, 0);
         const preOpVisited = days.reduce((s, d) => s + d.preOpVisited, 0);
+        const postOpTargetCases = days.reduce((s, d) => s + d.postOpTargetCases, 0);
+        const postOpExcludedCount = days.reduce((s, d) => s + d.postOpExcludedCount, 0);
         const postOpVisited = days.reduce((s, d) => s + d.postOpVisited, 0);
         const preOpPending = totalCases - preOpVisited;
-        const postOpPending = totalCases - postOpVisited;
+        const postOpPending = Math.max(0, postOpTargetCases - postOpVisited);
         const preOpPct =
           totalCases > 0 ? Math.round((preOpVisited / totalCases) * 1000) / 10 : 0;
         const postOpPct =
-          totalCases > 0 ? Math.round((postOpVisited / totalCases) * 1000) / 10 : 0;
+          postOpTargetCases > 0 ? Math.round((postOpVisited / postOpTargetCases) * 1000) / 10 : 0;
 
         return {
           monthKey,
@@ -335,12 +355,13 @@ export function VisitCoverageSection({
           emergencyCount,
           preOpVisited,
           preOpPending,
+          postOpTargetCases,
+          postOpExcludedCount,
           postOpVisited,
           postOpPending,
           preOpPct,
           postOpPct,
-          isCompleteMonth:
-            totalCases > 0 && preOpVisited === totalCases && postOpVisited === totalCases,
+          isCompleteMonth: totalCases > 0 && preOpPending === 0 && postOpPending === 0,
         };
       });
 
@@ -419,7 +440,10 @@ export function VisitCoverageSection({
     const electiveCount = allInSelectedPeriod.reduce((s, d) => s + d.electiveCount, 0);
     const emergencyCount = allInSelectedPeriod.reduce((s, d) => s + d.emergencyCount, 0);
     const preOpVisited = allInSelectedPeriod.reduce((s, d) => s + d.preOpVisited, 0);
+    const postOpTargetCases = allInSelectedPeriod.reduce((s, d) => s + d.postOpTargetCases, 0);
+    const postOpExcludedCount = allInSelectedPeriod.reduce((s, d) => s + d.postOpExcludedCount, 0);
     const postOpVisited = allInSelectedPeriod.reduce((s, d) => s + d.postOpVisited, 0);
+    const postOpPending = Math.max(0, postOpTargetCases - postOpVisited);
     const totalDays = allInSelectedPeriod.length;
     const completeDays = allInSelectedPeriod.filter((d) => d.isComplete).length;
     return {
@@ -428,10 +452,12 @@ export function VisitCoverageSection({
       emergencyCount,
       preOpVisited,
       preOpPending: totalCases - preOpVisited,
+      postOpTargetCases,
+      postOpExcludedCount,
       postOpVisited,
-      postOpPending: totalCases - postOpVisited,
+      postOpPending,
       preOpPct: totalCases > 0 ? (preOpVisited / totalCases) * 100 : 0,
-      postOpPct: totalCases > 0 ? (postOpVisited / totalCases) * 100 : 0,
+      postOpPct: postOpTargetCases > 0 ? (postOpVisited / postOpTargetCases) * 100 : 0,
       totalDays,
       completeDays,
     };
@@ -561,15 +587,19 @@ export function VisitCoverageSection({
   const monthlyTotals = useMemo(() => {
     const totalCases = visibleMonthly.reduce((s, m) => s + m.totalCases, 0);
     const pre = visibleMonthly.reduce((s, m) => s + m.preOpVisited, 0);
+    const postTarget = visibleMonthly.reduce((s, m) => s + m.postOpTargetCases, 0);
+    const postExcluded = visibleMonthly.reduce((s, m) => s + m.postOpExcludedCount, 0);
     const post = visibleMonthly.reduce((s, m) => s + m.postOpVisited, 0);
     const totalDays = visibleMonthly.reduce((s, m) => s + m.totalDays, 0);
     const completeDays = visibleMonthly.reduce((s, m) => s + m.completeDays, 0);
     return {
       totalCases,
       pre,
+      postTarget,
+      postExcluded,
       post,
       prePct: totalCases > 0 ? (pre / totalCases) * 100 : 0,
-      postPct: totalCases > 0 ? (post / totalCases) * 100 : 0,
+      postPct: postTarget > 0 ? (post / postTarget) * 100 : 0,
       totalDays,
       completeDays,
     };
@@ -740,24 +770,38 @@ export function VisitCoverageSection({
           </div>
           <div className="mt-1 flex items-baseline gap-2">
             <span className="text-lg font-bold font-mono tabular-nums text-pgreen-800">
-              {dailySummaryTotals.postOpPct.toFixed(1)}%
+              {dailySummaryTotals.postOpTargetCases > 0
+                ? `${dailySummaryTotals.postOpPct.toFixed(1)}%`
+                : '—'}
             </span>
             <span className="text-xs font-mono tabular-nums text-slate-600">
-              ({dailySummaryTotals.postOpVisited}/{dailySummaryTotals.totalCases})
+              ({dailySummaryTotals.postOpVisited}/{dailySummaryTotals.postOpTargetCases})
             </span>
           </div>
           <div
             className={`text-[11px] font-medium mt-0.5 ${
-              dailySummaryTotals.postOpPending === 0 && dailySummaryTotals.totalCases > 0
-                ? 'text-pgreen-800'
-                : 'text-prose-700'
+              dailySummaryTotals.totalCases === 0 || dailySummaryTotals.postOpTargetCases === 0
+                ? 'text-slate-600'
+                : dailySummaryTotals.postOpPending === 0
+                  ? 'text-pgreen-800'
+                  : 'text-prose-700'
             }`}
           >
             {dailySummaryTotals.totalCases === 0
               ? 'ไม่มีข้อมูลเคส'
-              : dailySummaryTotals.postOpPending === 0
-                ? '✓ เยี่ยม Post-op ครบทุกเคส'
-                : `ยังขาดเยี่ยม Post-op ${dailySummaryTotals.postOpPending} ราย`}
+              : dailySummaryTotals.postOpTargetCases === 0
+                ? `ไม่นับเลื่อน/รอผ่าตัด ${dailySummaryTotals.postOpExcludedCount} ราย`
+                : dailySummaryTotals.postOpPending === 0
+                  ? `✓ เยี่ยม Post-op ครบทุกเคส${
+                      dailySummaryTotals.postOpExcludedCount > 0
+                        ? ` (ไม่นับเลื่อน/รอผ่าตัด ${dailySummaryTotals.postOpExcludedCount})`
+                        : ''
+                    }`
+                  : `ยังขาดเยี่ยม Post-op ${dailySummaryTotals.postOpPending} ราย${
+                      dailySummaryTotals.postOpExcludedCount > 0
+                        ? ` · ไม่นับเลื่อน/รอผ่าตัด ${dailySummaryTotals.postOpExcludedCount}`
+                        : ''
+                    }`}
           </div>
         </div>
 
@@ -925,10 +969,22 @@ export function VisitCoverageSection({
                         {formatPctCompact(activeHoveredDay.bucket.preOpPct)})
                       </span>{' '}
                       · Post-op{' '}
-                      <span className="text-pgreen-800 font-semibold">
-                        {activeHoveredDay.bucket.postOpVisited}/{activeHoveredDay.bucket.totalCases}{' '}
-                        ({formatPctCompact(activeHoveredDay.bucket.postOpPct)})
-                      </span>
+                      {activeHoveredDay.bucket.postOpTargetCases > 0 ? (
+                        <span className="text-pgreen-800 font-semibold">
+                          {activeHoveredDay.bucket.postOpVisited}/{activeHoveredDay.bucket.postOpTargetCases}{' '}
+                          ({formatPctCompact(activeHoveredDay.bucket.postOpPct)})
+                        </span>
+                      ) : (
+                        <span className="text-slate-500 font-sans">
+                          ไม่นับ (เลื่อน/รอผ่าตัด {activeHoveredDay.bucket.postOpExcludedCount})
+                        </span>
+                      )}
+                      {activeHoveredDay.bucket.postOpTargetCases > 0 &&
+                        activeHoveredDay.bucket.postOpExcludedCount > 0 && (
+                          <span className="ml-1 font-sans text-slate-500">
+                            · ไม่นับเลื่อน/รอผ่าตัด {activeHoveredDay.bucket.postOpExcludedCount}
+                          </span>
+                        )}
                       {!activeHoveredDay.bucket.isComplete && (
                         <span className="ml-1.5 font-sans font-semibold text-rose-700">
                           (ขาด {activeHoveredDay.bucket.preOpPending > 0 ? `Pre ${activeHoveredDay.bucket.preOpPending}` : ''}
@@ -1118,8 +1174,10 @@ export function VisitCoverageSection({
                               fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
                             >
                               {dailyChartMetric === 'pct'
-                                ? `${Math.round(b.preOpPct)}/${Math.round(b.postOpPct)}%`
-                                : `${b.preOpVisited}·${b.postOpVisited}/${b.totalCases}`}
+                                ? b.postOpTargetCases > 0
+                                  ? `${Math.round(b.preOpPct)}/${Math.round(b.postOpPct)}%`
+                                  : `${Math.round(b.preOpPct)}%/-`
+                                : `${b.preOpVisited}/${b.totalCases}·${b.postOpVisited}/${b.postOpTargetCases}`}
                             </text>
                           )}
                         </>
@@ -1350,36 +1408,62 @@ export function VisitCoverageSection({
                         </td>
 
                         <td className="py-2.5 px-3">
-                          <div className="flex items-center justify-between gap-2 font-mono tabular-nums">
-                            <span
-                              className={`font-semibold ${
-                                day.postOpPending === 0 ? 'text-pgreen-800' : 'text-amber-800'
-                              }`}
-                            >
-                              {day.postOpVisited}/{day.totalCases} ({formatPctCompact(day.postOpPct)})
-                            </span>
-                            {day.postOpPending > 0 && (
-                              <span className="text-[10px] font-sans font-semibold text-amber-800">
-                                ขาด {day.postOpPending}
-                              </span>
-                            )}
-                          </div>
-                          <div className="mt-1 h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                            <div
-                              className={`h-full rounded-full ${
-                                day.postOpPending === 0 ? 'bg-pgreen-500' : 'bg-amber-400'
-                              }`}
-                              style={{ width: `${Math.min(100, day.postOpPct)}%` }}
-                            />
-                          </div>
+                          {day.postOpTargetCases === 0 ? (
+                            <>
+                              <div className="flex items-center justify-between gap-2 text-slate-500">
+                                <span className="font-medium">รอผ่าตัด / เลื่อนทั้งหมด</span>
+                                <span className="text-[10px] font-mono tabular-nums">
+                                  ไม่นับ {day.postOpExcludedCount}
+                                </span>
+                              </div>
+                              <div className="mt-1 h-1.5 bg-slate-100 rounded-full overflow-hidden" />
+                            </>
+                          ) : (
+                            <>
+                              <div className="flex items-center justify-between gap-2 font-mono tabular-nums">
+                                <span
+                                  className={`font-semibold ${
+                                    day.postOpPending === 0 ? 'text-pgreen-800' : 'text-amber-800'
+                                  }`}
+                                >
+                                  {day.postOpVisited}/{day.postOpTargetCases} (
+                                  {formatPctCompact(day.postOpPct)})
+                                </span>
+                                {day.postOpPending > 0 ? (
+                                  <span className="text-[10px] font-sans font-semibold text-amber-800">
+                                    ขาด {day.postOpPending}
+                                  </span>
+                                ) : day.postOpExcludedCount > 0 ? (
+                                  <span className="text-[10px] font-sans text-slate-500">
+                                    ไม่นับ {day.postOpExcludedCount}
+                                  </span>
+                                ) : null}
+                              </div>
+                              <div className="mt-1 h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                                <div
+                                  className={`h-full rounded-full ${
+                                    day.postOpPending === 0 ? 'bg-pgreen-500' : 'bg-amber-400'
+                                  }`}
+                                  style={{ width: `${Math.min(100, day.postOpPct)}%` }}
+                                />
+                              </div>
+                            </>
+                          )}
                         </td>
 
                         <td className="py-2.5 px-3 whitespace-nowrap">
                           {day.isComplete ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border bg-emerald-50 border-emerald-200 text-emerald-800 text-[11px] font-semibold">
-                              <CheckCircle2 className="w-3 h-3 shrink-0" />
-                              เยี่ยมครบแล้ว
-                            </span>
+                            day.postOpTargetCases === 0 ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border bg-slate-50 border-slate-200 text-slate-700 text-[11px] font-semibold">
+                                <Clock className="w-3 h-3 shrink-0 text-slate-500" />
+                                Pre-op ครบ (เลื่อน/รอผ่าตัด)
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border bg-emerald-50 border-emerald-200 text-emerald-800 text-[11px] font-semibold">
+                                <CheckCircle2 className="w-3 h-3 shrink-0" />
+                                เยี่ยมครบแล้ว
+                              </span>
+                            )
                           ) : (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border bg-rose-50 border-rose-200 text-rose-800 text-[11px] font-semibold">
                               <AlertTriangle className="w-3 h-3 shrink-0" />
@@ -1493,16 +1577,37 @@ export function VisitCoverageSection({
                                         className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-semibold transition-colors whitespace-nowrap ${
                                           c.postVisited
                                             ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
-                                            : 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
+                                            : c.postOpExclusionReason === 'postponed'
+                                              ? 'bg-amber-50/70 text-amber-800 border-amber-200 hover:bg-amber-100'
+                                              : c.postOpExclusionReason === 'not_operated'
+                                                ? 'bg-rose-50/70 text-rose-800 border-rose-200 hover:bg-rose-100'
+                                                : c.postOpExclusionReason === 'future_operation'
+                                                  ? 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                                                  : 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
                                         }`}
                                         title="คลิกเพื่อเปิดหน้า Post-op ของผู้ป่วยรายนี้"
                                       >
                                         {c.postVisited ? (
                                           <CheckCircle2 className="w-3 h-3 text-emerald-700" />
                                         ) : (
-                                          <Clock className="w-3 h-3 text-amber-700" />
+                                          <Clock
+                                            className={`w-3 h-3 ${
+                                              c.postOpExclusionReason
+                                                ? 'text-slate-500'
+                                                : 'text-amber-700'
+                                            }`}
+                                          />
                                         )}
-                                        Post-op: {c.postVisited ? 'เยี่ยมแล้ว' : 'รอเยี่ยม'}
+                                        Post-op:{' '}
+                                        {c.postVisited
+                                          ? 'เยี่ยมแล้ว'
+                                          : c.postOpExclusionReason === 'postponed'
+                                            ? 'เลื่อนผ่าตัด (ไม่นับ)'
+                                            : c.postOpExclusionReason === 'not_operated'
+                                              ? 'ไม่ได้ผ่าตัด (ไม่นับ)'
+                                              : c.postOpExclusionReason === 'future_operation'
+                                                ? 'รอผ่าตัด (ไม่นับ)'
+                                                : 'รอเยี่ยม'}
                                       </button>
                                     </div>
                                   </div>
@@ -1568,9 +1673,15 @@ export function VisitCoverageSection({
             <span className="text-slate-300" aria-hidden="true">|</span>
             <span>
               Post-op รวม:{' '}
-              <strong className="text-pgreen-800">{monthlyTotals.postPct.toFixed(1)}%</strong>{' '}
+              <strong className="text-pgreen-800">
+                {monthlyTotals.postTarget > 0 ? `${monthlyTotals.postPct.toFixed(1)}%` : '—'}
+              </strong>{' '}
               <span className="text-slate-500">
-                ({monthlyTotals.post}/{monthlyTotals.totalCases})
+                ({monthlyTotals.post}/{monthlyTotals.postTarget}
+                {monthlyTotals.postExcluded > 0
+                  ? ` · ไม่นับเลื่อน/รอผ่าตัด ${monthlyTotals.postExcluded}`
+                  : ''}
+                )
               </span>
             </span>
           </div>
@@ -1585,9 +1696,17 @@ export function VisitCoverageSection({
               </span>{' '}
               · Post-op{' '}
               <span className="text-pgreen-800 font-semibold">
-                {activeHoveredMonth.postOpVisited}/{activeHoveredMonth.totalCases} (
-                {activeHoveredMonth.postOpPct.toFixed(1)}%)
+                {activeHoveredMonth.postOpVisited}/{activeHoveredMonth.postOpTargetCases} (
+                {activeHoveredMonth.postOpTargetCases > 0
+                  ? `${activeHoveredMonth.postOpPct.toFixed(1)}%`
+                  : '—'}
+                )
               </span>
+              {activeHoveredMonth.postOpExcludedCount > 0 && (
+                <span className="ml-1 font-sans text-slate-500">
+                  (ไม่นับ {activeHoveredMonth.postOpExcludedCount})
+                </span>
+              )}
             </div>
           )}
         </div>
@@ -1824,14 +1943,27 @@ export function VisitCoverageSection({
                           )}
                         </td>
                         <td className="py-2 px-3 text-right whitespace-nowrap">
-                          <span className="text-slate-600">
-                            {m.postOpVisited}/{m.totalCases}
-                          </span>{' '}
-                          <strong className="text-pgreen-800">({m.postOpPct.toFixed(1)}%)</strong>
-                          {m.postOpPending > 0 && (
-                            <span className="ml-1.5 text-[10px] font-sans text-amber-800">
-                              ขาด {m.postOpPending}
+                          {m.postOpTargetCases === 0 ? (
+                            <span className="text-slate-500 font-sans text-[11px]">
+                              ไม่นับเลื่อน/รอผ่าตัด ({m.postOpExcludedCount})
                             </span>
+                          ) : (
+                            <>
+                              <span className="text-slate-600">
+                                {m.postOpVisited}/{m.postOpTargetCases}
+                              </span>{' '}
+                              <strong className="text-pgreen-800">({m.postOpPct.toFixed(1)}%)</strong>
+                              {m.postOpPending > 0 && (
+                                <span className="ml-1.5 text-[10px] font-sans text-amber-800">
+                                  ขาด {m.postOpPending}
+                                </span>
+                              )}
+                              {m.postOpExcludedCount > 0 && (
+                                <span className="ml-1.5 text-[10px] font-sans text-slate-500">
+                                  (ไม่นับ {m.postOpExcludedCount})
+                                </span>
+                              )}
+                            </>
                           )}
                         </td>
                         <td className="py-2 px-3 font-sans whitespace-nowrap">

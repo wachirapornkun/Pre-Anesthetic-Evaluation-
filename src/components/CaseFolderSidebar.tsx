@@ -17,6 +17,9 @@ import {
   formatShortThaiDate,
   formatThaiScheduleDate,
   getEffectiveEvaluationStatus,
+  getPostOpExclusionReason,
+  getTodayIsoDate,
+  isPostOpEligible,
   isPostOpVisited,
   isPreOpDraftNotVisited,
   isPreOpVisited,
@@ -78,6 +81,8 @@ export function CaseFolderSidebar({
     });
     return Array.from(set);
   }, [records, wardOptions]);
+
+  const todayIso = getTodayIsoDate();
 
   const groupedFolders = useMemo(() => {
     const filtered = records
@@ -147,6 +152,7 @@ export function CaseFolderSidebar({
       total: number;
       preOpDoneCount: number;
       postOpDoneCount: number;
+      postOpTargetCount: number;
       wards: { ward: string; items: PreAnestheticEvaluation[] }[];
     }[] = [];
     const dateIdxMap = new Map<string, number>();
@@ -162,6 +168,7 @@ export function CaseFolderSidebar({
           total: 0,
           preOpDoneCount: 0,
           postOpDoneCount: 0,
+          postOpTargetCount: 0,
           wards: [],
         });
       }
@@ -169,6 +176,7 @@ export function CaseFolderSidebar({
       dGroup.total += 1;
       if (isPreOpVisited(item)) dGroup.preOpDoneCount += 1;
       if (isPostOpVisited(item)) dGroup.postOpDoneCount += 1;
+      if (isPostOpEligible(item, todayIso)) dGroup.postOpTargetCount += 1;
 
       const wardKey = (item.ward || '').trim() || 'ไม่ระบุหอผู้ป่วย';
       let wGroup = dGroup.wards.find((w) => w.ward === wardKey);
@@ -180,7 +188,7 @@ export function CaseFolderSidebar({
     }
 
     return dateGroups;
-  }, [records, searchQuery, dateFilter, surgeonFilter, wardFilter, statusFilter, wardOptions]);
+  }, [records, searchQuery, dateFilter, surgeonFilter, wardFilter, statusFilter, wardOptions, todayIso]);
 
   const toggleDateCollapse = (dateKey: string) => {
     setCollapsedDates((prev) => ({ ...prev, [dateKey]: !prev[dateKey] }));
@@ -451,7 +459,7 @@ export function CaseFolderSidebar({
                       </div>
                       <div className="text-[10px] text-slate-500 truncate tabular-nums">
                         {group.total} ราย · Pre {group.preOpDoneCount}/{group.total} · Post{' '}
-                        {group.postOpDoneCount}/{group.total}
+                        {group.postOpDoneCount}/{group.postOpTargetCount}
                       </div>
                     </div>
                   </button>
@@ -490,6 +498,7 @@ export function CaseFolderSidebar({
                             const preDone = isPreOpVisited(item);
                             const preNot = isPreOpDraftNotVisited(item);
                             const postDone = isPostOpVisited(item);
+                            const postExclusion = getPostOpExclusionReason(item, todayIso);
                             return (
                               <button
                                 key={item.id}
@@ -545,15 +554,27 @@ export function CaseFolderSidebar({
                                       className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border font-medium ${
                                         postDone
                                           ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                          : postExclusion === 'postponed'
+                                          ? 'bg-amber-50/70 border-amber-200 text-amber-800'
+                                          : postExclusion === 'not_operated'
+                                          ? 'bg-rose-50/70 border-rose-200 text-rose-800'
                                           : 'bg-slate-50 border-slate-200 text-slate-500'
                                       }`}
                                     >
                                       {postDone ? (
                                         <CheckSquare className="w-2.5 h-2.5 text-emerald-600" />
-                                      ) : (
+                                      ) : postExclusion ? null : (
                                         <Square className="w-2.5 h-2.5 text-slate-400" />
                                       )}
-                                      Post-op
+                                      {postDone
+                                        ? 'Post-op'
+                                        : postExclusion === 'postponed'
+                                        ? 'เลื่อน'
+                                        : postExclusion === 'not_operated'
+                                        ? 'ไม่ได้ผ่าตัด'
+                                        : postExclusion === 'future_operation'
+                                        ? 'รอผ่าตัด'
+                                        : 'Post-op'}
                                     </span>
                                   </span>
                                   <span className="font-mono tabular-nums text-slate-400 truncate">

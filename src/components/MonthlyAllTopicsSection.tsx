@@ -4,8 +4,10 @@ import {
   ANESTHESIA_DURATION_BRACKETS,
   AnesthesiaDurationBracketKey,
   AnesthesiaDurationDetailGroupKey,
+  AnesthesiaTechniqueDetailGroupKey,
   classifyAnesthesiaDurationBracket,
   classifyAnesthesiaDurationDetailGroup,
+  classifyAnesthesiaTechniqueDetailGroup,
   formatAnesthesiaDuration,
   formatThaiMonthYearLabel,
   getEffectiveEvaluationStatus,
@@ -73,8 +75,8 @@ export interface MonthlyTopicRow {
   };
   highRiskAsa: number;
   difficultAirway: number;
-  // Anesthesia 4 Groups + Sub-methods
-  tech: Record<AnesthesiaDurationDetailGroupKey | 'Unspecified', number>;
+  // Anesthesia 5 Groups (GA, GA+RA, RA & RA+PNB, PNB, MAC) + Sub-methods
+  tech: Record<AnesthesiaTechniqueDetailGroupKey | 'Unspecified', number>;
   subTech: {
     intubation: number;
     lma: number;
@@ -303,7 +305,7 @@ export function buildMonthlyAllTopicsDataset(params: {
       asa: { I: 0, II: 0, III: 0, IV: 0, V_VI: 0, Unspecified: 0 },
       highRiskAsa: 0,
       difficultAirway: 0,
-      tech: { GA_GA_RA: 0, RA_RA_PNB: 0, PNB: 0, MAC: 0, Unspecified: 0 },
+      tech: { GA: 0, GA_RA: 0, RA_RA_PNB: 0, PNB: 0, MAC: 0, Unspecified: 0 },
       subTech: {
         intubation: 0,
         lma: 0,
@@ -414,9 +416,11 @@ export function buildMonthlyAllTopicsDataset(params: {
       PNB_TEXT_REGEX.test(raOtherText) ||
       PNB_TEXT_REGEX.test(gaOtherText);
 
-    const durGroup = classifyAnesthesiaDurationDetailGroup(r);
-    if (durGroup) acc.tech[durGroup] += 1;
+    const techGroup = classifyAnesthesiaTechniqueDetailGroup(r);
+    if (techGroup) acc.tech[techGroup] += 1;
     else acc.tech.Unspecified += 1;
+
+    const durGroup = classifyAnesthesiaDurationDetailGroup(r);
 
     if (ap?.gaMethods?.includes('Intubation')) acc.subTech.intubation += 1;
     if (ap?.gaMethods?.includes('LMA')) acc.subTech.lma += 1;
@@ -744,7 +748,7 @@ export type MonthlyTopicTabKey =
 
 const TOPIC_TABS: Array<{ key: MonthlyTopicTabKey; label: string }> = [
   { key: 'overview_blood', label: 'ภาพรวม & จองเลือด' },
-  { key: 'asa_technique', label: 'ASA & เทคนิค 4 กลุ่ม' },
+  { key: 'asa_technique', label: 'ASA & เทคนิค 5 กลุ่ม' },
   { key: 'duration', label: 'ระยะเวลาระงับฯ (4 กลุ่ม/4 ช่วง)' },
   { key: 'postpone_cancel', label: 'เลื่อน · ยกเลิก · ไม่ได้เยี่ยม' },
   { key: 'demographics_organs', label: 'อายุ · เพศ · โรค 9 ระบบ' },
@@ -823,10 +827,11 @@ export function MonthlyAllTopicsPanel({
       ];
     } else if (activeTab === 'asa_technique') {
       series = [
-        { key: 'ga', label: '1. GA & GA+RA', color: '#72b1e4', getVal: (r) => r.tech.GA_GA_RA },
-        { key: 'ra', label: '2. RA & RA+PNB', color: '#75c69f', getVal: (r) => r.tech.RA_RA_PNB },
-        { key: 'pnb', label: '3. PNB', color: '#e4be5b', getVal: (r) => r.tech.PNB },
-        { key: 'mac', label: '4. MAC', color: '#e898ba', getVal: (r) => r.tech.MAC },
+        { key: 'ga', label: '1. GA', color: '#72b1e4', getVal: (r) => r.tech.GA },
+        { key: 'ga_ra', label: '2. GA+RA', color: '#c98392', getVal: (r) => r.tech.GA_RA },
+        { key: 'ra', label: '3. RA & RA+PNB', color: '#75c69f', getVal: (r) => r.tech.RA_RA_PNB },
+        { key: 'pnb', label: '4. PNB', color: '#e4be5b', getVal: (r) => r.tech.PNB },
+        { key: 'mac', label: '5. MAC', color: '#e898ba', getVal: (r) => r.tech.MAC },
       ];
     } else if (activeTab === 'duration') {
       series = ANESTHESIA_DURATION_BRACKETS.map((b) => ({
@@ -912,7 +917,7 @@ export function MonthlyAllTopicsPanel({
       asa: { I: 0, II: 0, III: 0, IV: 0, V_VI: 0, Unspecified: 0 },
       highRiskAsa: 0,
       difficultAirway: 0,
-      tech: { GA_GA_RA: 0, RA_RA_PNB: 0, PNB: 0, MAC: 0, Unspecified: 0 },
+      tech: { GA: 0, GA_RA: 0, RA_RA_PNB: 0, PNB: 0, MAC: 0, Unspecified: 0 },
       subTech: { intubation: 0, lma: 0, tivaMask: 0, spinal: 0, epidural: 0, pnb: 0, mac: 0 },
       timedCases: 0,
       totalMinutes: 0,
@@ -967,7 +972,8 @@ export function MonthlyAllTopicsPanel({
       out.asa.Unspecified += r.asa.Unspecified;
       out.highRiskAsa += r.highRiskAsa;
       out.difficultAirway += r.difficultAirway;
-      out.tech.GA_GA_RA += r.tech.GA_GA_RA;
+      out.tech.GA += r.tech.GA;
+      out.tech.GA_RA += r.tech.GA_RA;
       out.tech.RA_RA_PNB += r.tech.RA_RA_PNB;
       out.tech.PNB += r.tech.PNB;
       out.tech.MAC += r.tech.MAC;
@@ -1347,10 +1353,11 @@ export function MonthlyAllTopicsPanel({
                 <th className="py-1.5 px-2 font-semibold text-right whitespace-nowrap">ASA III</th>
                 <th className="py-1.5 px-2 font-semibold text-right whitespace-nowrap">ASA IV</th>
                 <th className="py-1.5 px-2 font-semibold text-right whitespace-nowrap">V–VI</th>
-                <th className="py-1.5 px-2 font-semibold text-right whitespace-nowrap text-pblue-800">1. GA &amp; GA+RA</th>
-                <th className="py-1.5 px-2 font-semibold text-right whitespace-nowrap text-pgreen-800">2. RA &amp; RA+PNB</th>
-                <th className="py-1.5 px-2 font-semibold text-right whitespace-nowrap text-pyellow-800">3. PNB</th>
-                <th className="py-1.5 pl-2 font-semibold text-right whitespace-nowrap text-ppink-800">4. MAC</th>
+                <th className="py-1.5 px-2 font-semibold text-right whitespace-nowrap text-pblue-800">1. GA</th>
+                <th className="py-1.5 px-2 font-semibold text-right whitespace-nowrap text-prose-800">2. GA+RA</th>
+                <th className="py-1.5 px-2 font-semibold text-right whitespace-nowrap text-pgreen-800">3. RA &amp; RA+PNB</th>
+                <th className="py-1.5 px-2 font-semibold text-right whitespace-nowrap text-pyellow-800">4. PNB</th>
+                <th className="py-1.5 pl-2 font-semibold text-right whitespace-nowrap text-ppink-800">5. MAC</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-pborder/60 font-mono tabular-nums">
@@ -1372,7 +1379,10 @@ export function MonthlyAllTopicsPanel({
                   <td className="py-2 px-2 text-right">{r.asa.IV}</td>
                   <td className="py-2 px-2 text-right">{r.asa.V_VI}</td>
                   <td className="py-2 px-2 text-right font-semibold text-pblue-800">
-                    {r.tech.GA_GA_RA}
+                    {r.tech.GA}
+                  </td>
+                  <td className="py-2 px-2 text-right font-semibold text-prose-800">
+                    {r.tech.GA_RA}
                   </td>
                   <td className="py-2 px-2 text-right font-semibold text-pgreen-800">
                     {r.tech.RA_RA_PNB}
@@ -1395,7 +1405,8 @@ export function MonthlyAllTopicsPanel({
                 <td className="py-2 px-2 text-right">{totals.asa.III}</td>
                 <td className="py-2 px-2 text-right">{totals.asa.IV}</td>
                 <td className="py-2 px-2 text-right">{totals.asa.V_VI}</td>
-                <td className="py-2 px-2 text-right text-pblue-800">{totals.tech.GA_GA_RA}</td>
+                <td className="py-2 px-2 text-right text-pblue-800">{totals.tech.GA}</td>
+                <td className="py-2 px-2 text-right text-prose-800">{totals.tech.GA_RA}</td>
                 <td className="py-2 px-2 text-right text-pgreen-800">{totals.tech.RA_RA_PNB}</td>
                 <td className="py-2 px-2 text-right text-pyellow-800">{totals.tech.PNB}</td>
                 <td className="py-2 pl-2 text-right text-ppink-800">{totals.tech.MAC}</td>
@@ -1971,10 +1982,11 @@ export function InlineMonthlyTopicDrawer({
             <thead>
               <tr className="text-slate-500 border-b border-pborder">
                 <th className="py-1 pr-2 font-semibold whitespace-nowrap">เดือน</th>
-                <th className="py-1 px-1.5 font-semibold text-right whitespace-nowrap text-pblue-800">1. GA &amp; GA+RA</th>
-                <th className="py-1 px-1.5 font-semibold text-right whitespace-nowrap text-pgreen-800">2. RA &amp; RA+PNB</th>
-                <th className="py-1 px-1.5 font-semibold text-right whitespace-nowrap text-pyellow-800">3. PNB</th>
-                <th className="py-1 px-1.5 font-semibold text-right whitespace-nowrap text-ppink-800">4. MAC</th>
+                <th className="py-1 px-1.5 font-semibold text-right whitespace-nowrap text-pblue-800">1. GA</th>
+                <th className="py-1 px-1.5 font-semibold text-right whitespace-nowrap text-prose-800">2. GA+RA</th>
+                <th className="py-1 px-1.5 font-semibold text-right whitespace-nowrap text-pgreen-800">3. RA &amp; RA+PNB</th>
+                <th className="py-1 px-1.5 font-semibold text-right whitespace-nowrap text-pyellow-800">4. PNB</th>
+                <th className="py-1 px-1.5 font-semibold text-right whitespace-nowrap text-ppink-800">5. MAC</th>
                 <th className="py-1 pl-1.5 font-semibold text-right whitespace-nowrap">รวม</th>
               </tr>
             </thead>
@@ -1982,7 +1994,8 @@ export function InlineMonthlyTopicDrawer({
               {rows.map((r) => (
                 <tr key={r.monthKey} onClick={() => onSelectMonth(activeMonth === r.monthKey ? 'ALL' : r.monthKey)} className={rowCls(r.monthKey)}>
                   <td className="py-1.5 pr-2 font-sans font-medium whitespace-nowrap">{r.fullLabel}</td>
-                  <td className="py-1.5 px-1.5 text-right font-semibold text-pblue-800">{r.tech.GA_GA_RA}</td>
+                  <td className="py-1.5 px-1.5 text-right font-semibold text-pblue-800">{r.tech.GA}</td>
+                  <td className="py-1.5 px-1.5 text-right font-semibold text-prose-800">{r.tech.GA_RA}</td>
                   <td className="py-1.5 px-1.5 text-right font-semibold text-pgreen-800">{r.tech.RA_RA_PNB}</td>
                   <td className="py-1.5 px-1.5 text-right font-semibold text-pyellow-800">{r.tech.PNB}</td>
                   <td className="py-1.5 px-1.5 text-right font-semibold text-ppink-800">{r.tech.MAC}</td>

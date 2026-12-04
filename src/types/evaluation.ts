@@ -6296,6 +6296,78 @@ export function classifyAnesthesiaDurationDetailGroup(
   return null;
 }
 
+export type AnesthesiaTechniqueDetailGroupKey =
+  | 'GA'
+  | 'GA_RA'
+  | 'RA_RA_PNB'
+  | 'PNB'
+  | 'MAC';
+
+export function classifyAnesthesiaTechniqueDetailGroup(
+  record: PreAnestheticEvaluation,
+): AnesthesiaTechniqueDetailGroupKey | null {
+  const ap = record.formData?.anestheticPlan;
+  const gaOtherText = (ap?.gaOther || '').trim();
+  const raOtherText = (ap?.raOther || '').trim();
+  const gaOtherIsOnlyMac = /^mac$/i.test(gaOtherText);
+  const raOtherIsOnlyMac = /^mac$/i.test(raOtherText);
+  const pnbRegex =
+    /\bpnb\b|nerve\s*block|brachial|femoral|sciatic|interscalene|supraclavicular|infraclavicular|axillary|popliteal|adductor|tap\s*block|peng|fascia\s*iliaca|ankle\s*block|wrist\s*block/i;
+  const raOtherHasPnb = pnbRegex.test(raOtherText);
+  const gaOtherHasPnb = pnbRegex.test(gaOtherText);
+
+  const hasPnb =
+    Boolean(ap?.raMethods?.includes('Nerve block')) || raOtherHasPnb || gaOtherHasPnb;
+  const hasNeuraxialRa =
+    Boolean(ap?.raMethods?.includes('Spinal block')) ||
+    Boolean(ap?.raMethods?.includes('Epidural'));
+  const hasOtherNonPnbRa =
+    Boolean(ap?.raMethods?.includes('Other')) &&
+    Boolean(raOtherText) &&
+    !raOtherIsOnlyMac &&
+    !raOtherHasPnb;
+  const hasRaOtherUnchecked =
+    !ap?.raMethods?.includes('Other') &&
+    Boolean(raOtherText) &&
+    !raOtherIsOnlyMac &&
+    !raOtherHasPnb;
+  const hasNonPnbRa = hasNeuraxialRa || hasOtherNonPnbRa || hasRaOtherUnchecked;
+  const hasAnyRa =
+    Boolean(ap?.raSelected) ||
+    (ap?.raMethods?.length ?? 0) > 0 ||
+    (Boolean(raOtherText) && !raOtherIsOnlyMac);
+
+  const hasGa =
+    Boolean(ap?.gaSelected) ||
+    (ap?.gaMethods?.length ?? 0) > 0 ||
+    (Boolean(gaOtherText) && !gaOtherIsOnlyMac && !gaOtherHasPnb);
+
+  const hasMac =
+    Boolean(ap?.macSelected) ||
+    record.anesthesiaType === 'MAC' ||
+    /\bmac\b/i.test(gaOtherText) ||
+    /\bmac\b/i.test(raOtherText);
+
+  // 1. GA vs 2. GA+RA (GA with RA/PNB)
+  if (hasGa && (hasAnyRa || hasPnb || record.anesthesiaType === 'GA+RA')) {
+    return 'GA_RA';
+  }
+  if (hasGa) return 'GA';
+  // 3. RA & RA+PNB (Spinal / Epidural / Other RA, with or without PNB)
+  if (hasNonPnbRa) return 'RA_RA_PNB';
+  // 4. PNB (Peripheral Nerve Block without GA or neuraxial RA)
+  if (hasPnb) return 'PNB';
+  // RA selected without sub-methods falls into RA & RA+PNB
+  if (hasAnyRa) return 'RA_RA_PNB';
+  // 5. MAC
+  if (hasMac) return 'MAC';
+
+  if (record.anesthesiaType === 'GA+RA') return 'GA_RA';
+  if (record.anesthesiaType === 'GA') return 'GA';
+  if (record.anesthesiaType === 'RA') return 'RA_RA_PNB';
+  return null;
+}
+
 export type AnesthesiaDurationBracketKey =
   | 'lt_1_5'
   | '1_5_to_2_5'

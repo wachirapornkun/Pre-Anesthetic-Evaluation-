@@ -14,9 +14,11 @@ import {
   ANESTHESIA_DURATION_BRACKETS,
   AnesthesiaDurationBracketKey,
   AnesthesiaDurationDetailGroupKey,
+  AnesthesiaTechniqueDetailGroupKey,
   AsaClass,
   classifyAnesthesiaDurationBracket,
   classifyAnesthesiaDurationDetailGroup,
+  classifyAnesthesiaTechniqueDetailGroup,
   formatAnesthesiaDuration,
   formatCancellationReasons,
   formatPostponementReasons,
@@ -918,9 +920,10 @@ export function DashboardView({
       };
     });
 
-    // Anesthetic Technique: 4 mutually exclusive groups (1. GA & GA+RA, 2. RA & RA+PNB, 3. PNB, 4. MAC) + sub-methods
-    const anesthesiaCategory: Record<AnesthesiaDurationDetailGroupKey | 'Unspecified', number> = {
-      GA_GA_RA: 0,
+    // Anesthetic Technique: 5 mutually exclusive groups (1. GA, 2. GA+RA, 3. RA & RA+PNB, 4. PNB, 5. MAC) + sub-methods
+    const anesthesiaCategory: Record<AnesthesiaTechniqueDetailGroupKey | 'Unspecified', number> = {
+      GA: 0,
+      GA_RA: 0,
       RA_RA_PNB: 0,
       PNB: 0,
       MAC: 0,
@@ -977,12 +980,14 @@ export function DashboardView({
         pnbTextRegex.test(raOtherText) ||
         pnbTextRegex.test(gaOtherText);
 
-      const durGroup = classifyAnesthesiaDurationDetailGroup(r);
-      if (durGroup) {
-        anesthesiaCategory[durGroup] += 1;
+      const techGroup = classifyAnesthesiaTechniqueDetailGroup(r);
+      if (techGroup) {
+        anesthesiaCategory[techGroup] += 1;
       } else {
         anesthesiaCategory.Unspecified += 1;
       }
+
+      const durGroup = classifyAnesthesiaDurationDetailGroup(r);
 
       if (ap.gaMethods.includes('Intubation')) planCounts.GA_Intubation += 1;
       if (ap.gaMethods.includes('LMA')) planCounts.GA_LMA += 1;
@@ -1085,10 +1090,11 @@ export function DashboardView({
     };
 
     const anesthesiaDonutSegments: DonutSegment[] = [
-      { key: 'GA_GA_RA', label: '1. GA & GA+RA', value: anesthesiaCategory.GA_GA_RA, color: '#72b1e4' },
-      { key: 'RA_RA_PNB', label: '2. RA & RA+PNB', value: anesthesiaCategory.RA_RA_PNB, color: '#75c69f' },
-      { key: 'PNB', label: '3. PNB', value: anesthesiaCategory.PNB, color: '#e4be5b' },
-      { key: 'MAC', label: '4. MAC', value: anesthesiaCategory.MAC, color: '#e898ba' },
+      { key: 'GA', label: '1. GA', value: anesthesiaCategory.GA, color: '#72b1e4' },
+      { key: 'GA_RA', label: '2. GA+RA', value: anesthesiaCategory.GA_RA, color: '#c98392' },
+      { key: 'RA_RA_PNB', label: '3. RA & RA+PNB', value: anesthesiaCategory.RA_RA_PNB, color: '#75c69f' },
+      { key: 'PNB', label: '4. PNB', value: anesthesiaCategory.PNB, color: '#e4be5b' },
+      { key: 'MAC', label: '5. MAC', value: anesthesiaCategory.MAC, color: '#e898ba' },
     ];
     if (anesthesiaCategory.Unspecified > 0) {
       anesthesiaDonutSegments.push({
@@ -2672,7 +2678,7 @@ export function DashboardView({
           }
         />
 
-        {/* Anesthetic Plan Breakdown (1. GA & GA+RA · 2. RA & RA+PNB · 3. PNB · 4. MAC + Sub-methods) */}
+        {/* Anesthetic Plan Breakdown (1. GA · 2. GA+RA · 3. RA & RA+PNB · 4. PNB · 5. MAC + Sub-methods) */}
         <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col gap-5">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
@@ -2680,7 +2686,7 @@ export function DashboardView({
                 ยอดผู้ป่วยแยกตามเทคนิคระงับความรู้สึก
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                1. GA &amp; GA+RA · 2. RA &amp; RA+PNB · 3. PNB · 4. MAC
+                1. GA · 2. GA+RA · 3. RA &amp; RA+PNB · 4. PNB · 5. MAC
               </p>
             </div>
             <div className="flex items-center gap-2">

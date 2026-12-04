@@ -6512,5 +6512,94 @@ export function formatThaiMonthYearLabel(monthKey: string): {
   };
 }
 
+const THAI_WEEKDAY_SHORT = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
+
+export function getRecordDayKey(record: PreAnestheticEvaluation): string {
+  const candidates: unknown[] = [
+    record.dateOfOperation,
+    record.dateOfVisit,
+    record.formData?.postAnesthesia?.visitDate,
+    record.createdAt,
+    record.updatedAt,
+  ];
+  for (const raw of candidates) {
+    if (typeof raw === 'string') {
+      const m = raw.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (m) {
+        const rawYear = Number(m[1]);
+        const yearCe = rawYear > 2400 ? rawYear - 543 : rawYear;
+        const monthNum = Number(m[2]);
+        const dayNum = Number(m[3]);
+        if (monthNum >= 1 && monthNum <= 12 && dayNum >= 1 && dayNum <= 31) {
+          return `${String(yearCe).padStart(4, '0')}-${String(monthNum).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
+        }
+      }
+    } else if (
+      raw &&
+      typeof raw === 'object' &&
+      'toDate' in raw &&
+      typeof (raw as { toDate?: unknown }).toDate === 'function'
+    ) {
+      const dt = (raw as { toDate: () => Date }).toDate();
+      if (dt instanceof Date && !Number.isNaN(dt.getTime())) {
+        const rawYear = dt.getFullYear();
+        const yearCe = rawYear > 2400 ? rawYear - 543 : rawYear;
+        return `${String(yearCe).padStart(4, '0')}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+      }
+    }
+  }
+  return 'UNDATED';
+}
+
+export function formatThaiDayMeta(dayKey: string): {
+  shortLabel: string;
+  axisLabel: string;
+  fullLabel: string;
+  weekdayShort: string;
+  monthKey: string;
+  relativeTag: string;
+} {
+  if (dayKey === 'UNDATED') {
+    return {
+      shortLabel: 'ไม่ระบุวันที่',
+      axisLabel: 'ไม่ระบุ',
+      fullLabel: 'ไม่ระบุวันที่ผ่าตัด/เยี่ยม',
+      weekdayShort: '',
+      monthKey: 'UNDATED',
+      relativeTag: '',
+    };
+  }
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dayKey);
+  if (!m) {
+    return {
+      shortLabel: dayKey,
+      axisLabel: dayKey,
+      fullLabel: dayKey,
+      weekdayShort: '',
+      monthKey: 'UNDATED',
+      relativeTag: '',
+    };
+  }
+  const yearCe = Number(m[1]);
+  const monthIdx = Number(m[2]) - 1;
+  const dayNum = Number(m[3]);
+  const dt = new Date(yearCe, monthIdx, dayNum);
+  const weekdayShort = THAI_WEEKDAY_SHORT[dt.getDay()] ?? '';
+  const beYear = yearCe + 543;
+  const mShort = THAI_MONTH_NAMES_SHORT[monthIdx] ?? m[2];
+  const mFull = THAI_MONTH_NAMES_FULL[monthIdx] ?? m[2];
+  const sched = formatThaiScheduleDate(dayKey);
+
+  return {
+    shortLabel: `${dayNum} ${mShort} ${beYear}`,
+    axisLabel: `${dayNum} ${mShort}`,
+    fullLabel: `${weekdayShort} ${dayNum} ${mFull} ${beYear}`,
+    weekdayShort,
+    monthKey: `${m[1]}-${m[2]}`,
+    relativeTag: sched.relativeTag,
+  };
+}
+
+
 
 

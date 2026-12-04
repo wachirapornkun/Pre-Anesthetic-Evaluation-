@@ -27,6 +27,8 @@ interface VisitCoverageSectionProps {
   records: PreAnestheticEvaluation[];
   onSelectRecord: (record: PreAnestheticEvaluation) => void;
   onSelectRecordPostOp?: (record: PreAnestheticEvaluation) => void;
+  isCollapsed?: boolean;
+  onToggleCollapse?: () => void;
 }
 
 type VisitScheduleScope = 'all' | 'elective' | 'emergency';
@@ -213,6 +215,8 @@ export function VisitCoverageSection({
   records,
   onSelectRecord,
   onSelectRecordPostOp,
+  isCollapsed,
+  onToggleCollapse,
 }: VisitCoverageSectionProps) {
   const [scheduleScope, setScheduleScope] = useState<VisitScheduleScope>('all');
   const [selectedYear, setSelectedYear] = useState<string>('ALL');
@@ -224,6 +228,16 @@ export function VisitCoverageSection({
   const [dailyChartMetric, setDailyChartMetric] = useState<'pct' | 'count'>('pct');
   const [hoveredDayKey, setHoveredDayKey] = useState<string | null>(null);
   const [showDailyCaseReport, setShowDailyCaseReport] = useState<boolean>(false);
+  const [internalCollapsed, setInternalCollapsed] = useState<boolean>(false);
+
+  const effectiveCollapsed = isCollapsed ?? internalCollapsed;
+  const handleToggleCollapse = () => {
+    if (onToggleCollapse) {
+      onToggleCollapse();
+    } else {
+      setInternalCollapsed((prev) => !prev);
+    }
+  };
 
   const scopedRecords = useMemo(() => {
     if (scheduleScope === 'all') return records;
@@ -665,63 +679,106 @@ export function VisitCoverageSection({
       className="bg-white border border-pborder rounded-xl p-5 space-y-5"
     >
       {/* Header & Controls */}
-      <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-pborder">
+      <div
+        className={`flex flex-wrap items-start justify-between gap-3 ${
+          effectiveCollapsed ? '' : 'pb-3 border-b border-pborder'
+        }`}
+      >
         <div>
           <h3 className="text-sm font-semibold text-[#243040]">
             ติดตามการเยี่ยม Pre-op และ Post-op (แยกเป็นรายวัน → สรุปรายเดือน)
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
-            ตรวจสอบความครบถ้วนของการเยี่ยมก่อนผ่าตัด (Pre-op) และหลังผ่าตัด (Post-op) เป็นรายวัน พร้อมสรุปยอดรวมรายเดือน
+            {effectiveCollapsed ? (
+              <span className="font-mono tabular-nums text-slate-600">
+                เคสรวม <strong className="text-[#243040]">{monthlyTotals.totalCases}</strong> ราย ·{' '}
+                <span className="text-pblue-800 font-semibold">
+                  Pre-op {monthlyTotals.pre}/{monthlyTotals.totalCases} ({monthlyTotals.prePct.toFixed(1)}%)
+                </span>{' '}
+                ·{' '}
+                <span className="text-pgreen-800 font-semibold">
+                  Post-op {monthlyTotals.post}/{monthlyTotals.postTarget} ({monthlyTotals.postPct.toFixed(1)}%)
+                </span>
+              </span>
+            ) : (
+              'ตรวจสอบความครบถ้วนของการเยี่ยมก่อนผ่าตัด (Pre-op) และหลังผ่าตัด (Post-op) เป็นรายวัน พร้อมสรุปยอดรวมรายเดือน'
+            )}
           </p>
         </div>
 
         <div className="no-print flex flex-wrap items-center gap-2">
-          {/* Scope: All / Elective / Emergency */}
-          <div className="inline-flex items-center rounded-lg border border-pborder bg-slate-50 p-0.5 text-xs">
-            {(
-              [
-                { key: 'all', label: 'ทุกเคส' },
-                { key: 'elective', label: 'Elective (100%)' },
-                { key: 'emergency', label: 'Emergency' },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.key}
-                type="button"
-                onClick={() => setScheduleScope(tab.key)}
-                className={`px-2.5 py-1 rounded-md font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  scheduleScope === tab.key
-                    ? 'bg-white text-[#243040] shadow-2xs font-semibold'
-                    : 'text-slate-600 hover:text-[#243040]'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          {availableYears.length > 1 && (
-            <label className="inline-flex items-center gap-1.5 text-xs">
-              <span className="text-slate-500 font-medium">ปี:</span>
-              <select
-                value={effectiveYear}
-                onChange={(e) => {
-                  setSelectedYear(e.target.value);
-                  setSelectedMonth('LATEST');
-                }}
-                className="bg-white border border-pborder rounded-lg px-2.5 py-1 text-xs text-[#243040] focus:outline-none focus:border-pblue-400"
-              >
-                <option value="ALL">ทุกปี</option>
-                {availableYears.map((yr) => (
-                  <option key={yr} value={yr}>
-                    {formatYearBe(yr)}
-                  </option>
+          {!effectiveCollapsed && (
+            <>
+              {/* Scope: All / Elective / Emergency */}
+              <div className="inline-flex items-center rounded-lg border border-pborder bg-slate-50 p-0.5 text-xs">
+                {(
+                  [
+                    { key: 'all', label: 'ทุกเคส' },
+                    { key: 'elective', label: 'Elective (100%)' },
+                    { key: 'emergency', label: 'Emergency' },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setScheduleScope(tab.key)}
+                    className={`px-2.5 py-1 rounded-md font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      scheduleScope === tab.key
+                        ? 'bg-white text-[#243040] shadow-2xs font-semibold'
+                        : 'text-slate-600 hover:text-[#243040]'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
                 ))}
-              </select>
-            </label>
+              </div>
+
+              {availableYears.length > 1 && (
+                <label className="inline-flex items-center gap-1.5 text-xs">
+                  <span className="text-slate-500 font-medium">ปี:</span>
+                  <select
+                    value={effectiveYear}
+                    onChange={(e) => {
+                      setSelectedYear(e.target.value);
+                      setSelectedMonth('LATEST');
+                    }}
+                    className="bg-white border border-pborder rounded-lg px-2.5 py-1 text-xs text-[#243040] focus:outline-none focus:border-pblue-400"
+                  >
+                    <option value="ALL">ทุกปี</option>
+                    {availableYears.map((yr) => (
+                      <option key={yr} value={yr}>
+                        {formatYearBe(yr)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </>
           )}
+
+          <button
+            type="button"
+            onClick={handleToggleCollapse}
+            aria-expanded={!effectiveCollapsed}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-pborder bg-slate-50 hover:bg-slate-100 text-xs font-medium text-[#243040] transition-colors whitespace-nowrap shrink-0"
+          >
+            {effectiveCollapsed ? (
+              <>
+                <span>ขยาย</span>
+                <ChevronDown className="w-3.5 h-3.5" />
+              </>
+            ) : (
+              <>
+                <span>ย่อ</span>
+                <ChevronUp className="w-3.5 h-3.5" />
+              </>
+            )}
+          </button>
         </div>
       </div>
+
+      {!effectiveCollapsed && (
+        <>
 
       {/* Period KPI Strip (Daily Scope Totals) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -1992,6 +2049,8 @@ export function VisitCoverageSection({
           </>
         )}
       </div>
+        </>
+      )}
     </section>
   );
 }

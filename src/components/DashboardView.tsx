@@ -2,8 +2,10 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   Ban,
   Calendar,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Clock,
   Download,
   FilePlus2,
@@ -80,6 +82,7 @@ import {
   SurgeryPostponementChart,
 } from './DashboardCharts';
 import { VisitCoverageSection } from './VisitCoverageSection';
+import { DailyScheduleStatsSection } from './DailyScheduleStatsSection';
 import {
   buildMonthlyAllTopicsDataset,
   InlineMonthlySectionTopic,
@@ -258,6 +261,31 @@ export function DashboardView({
   const [openMonthlyCards, setOpenMonthlyCards] = useState<
     Partial<Record<InlineMonthlySectionTopic, boolean>>
   >({});
+  const [collapsedSections, setCollapsedSections] = useState<
+    Partial<Record<'monthly' | 'daily' | 'schedule_split' | 'visit_coverage', boolean>>
+  >(() => {
+    try {
+      const raw = localStorage.getItem('bph_dashboard_collapsed_v1');
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  });
+  const toggleCollapsedSection = (
+    key: 'monthly' | 'daily' | 'schedule_split' | 'visit_coverage',
+  ) => {
+    setCollapsedSections((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      try {
+        localStorage.setItem('bph_dashboard_collapsed_v1', JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  };
   const dashboardRef = useRef<HTMLDivElement | null>(null);
 
   const ALL_MONTHLY_CARD_TOPICS: InlineMonthlySectionTopic[] = [
@@ -1974,7 +2002,11 @@ export function DashboardView({
 
       {/* Monthly Dashboard Summary (Chart + Monthly Table) */}
       <div className="bg-white border border-pborder rounded-xl p-5 space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-slate-100">
+        <div
+          className={`flex flex-wrap items-start justify-between gap-2 ${
+            collapsedSections.monthly ? '' : 'pb-3 border-b border-slate-100'
+          }`}
+        >
           <div className="flex items-start gap-2.5">
             <div className="p-2 rounded-lg bg-pblue-50 border border-pblue-100 text-pblue-700 shrink-0">
               <Calendar className="w-4 h-4" />
@@ -1984,7 +2016,21 @@ export function DashboardView({
                 สรุปข้อมูลแดชบอร์ดรายเดือน (Monthly Summary)
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                สรุปจำนวนผู้ป่วย Elective / Emergency · อัตราเยี่ยม Pre-op &amp; Post-op · กลุ่มเสี่ยง · ภาวะแทรกซ้อน · เลื่อนผ่าตัด และเวลาเฉลี่ยรายเดือน
+                {collapsedSections.monthly ? (
+                  <span className="font-mono tabular-nums text-slate-600">
+                    รวม {monthlySummaryRows.length} เดือน ·{' '}
+                    <strong className="text-[#243040]">{stats.total}</strong> ราย ·{' '}
+                    <span className="text-pblue-800 font-semibold">
+                      Elective {stats.electiveCount}
+                    </span>{' '}
+                    ·{' '}
+                    <span className="text-prose-800 font-semibold">
+                      Emergency {stats.emergencyCount}
+                    </span>
+                  </span>
+                ) : (
+                  'สรุปจำนวนผู้ป่วย Elective / Emergency · อัตราเยี่ยม Pre-op & Post-op · กลุ่มเสี่ยง · ภาวะแทรกซ้อน · เลื่อนผ่าตัด และเวลาเฉลี่ยรายเดือน'
+                )}
               </p>
             </div>
           </div>
@@ -1994,45 +2040,98 @@ export function DashboardView({
                 ? `รวม ${monthlySummaryRows.length} เดือน`
                 : `กำลังแสดง: ${formatThaiMonthYearLabel(monthFilter).fullLabel}`}
             </span>
+            {!collapsedSections.monthly && (
+              <button
+                type="button"
+                onClick={toggleAllMonthlyCards}
+                className={`no-print font-sans inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap ${
+                  areAllMonthlyCardsOpen
+                    ? 'bg-pblue-50 border-pblue-300 text-pblue-800'
+                    : 'bg-slate-50 border-pborder text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <Calendar className="w-3.5 h-3.5" />
+                {areAllMonthlyCardsOpen
+                  ? 'ซ่อนตารางรายเดือนในการ์ดย่อย'
+                  : 'เปิดตารางรายเดือนทุกหัวข้อด้านล่าง'}
+              </button>
+            )}
             <button
               type="button"
-              onClick={toggleAllMonthlyCards}
-              className={`no-print font-sans inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap ${
-                areAllMonthlyCardsOpen
-                  ? 'bg-pblue-50 border-pblue-300 text-pblue-800'
-                  : 'bg-slate-50 border-pborder text-slate-700 hover:bg-slate-100'
-              }`}
+              onClick={() => toggleCollapsedSection('monthly')}
+              aria-expanded={!collapsedSections.monthly}
+              className="no-print font-sans inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-pborder bg-slate-50 hover:bg-slate-100 text-xs font-medium text-[#243040] transition-colors whitespace-nowrap shrink-0"
             >
-              <Calendar className="w-3.5 h-3.5" />
-              {areAllMonthlyCardsOpen
-                ? 'ซ่อนตารางรายเดือนในการ์ดย่อย'
-                : 'เปิดตารางรายเดือนทุกหัวข้อด้านล่าง'}
+              {collapsedSections.monthly ? (
+                <>
+                  <span>ขยาย</span>
+                  <ChevronDown className="w-3.5 h-3.5" />
+                </>
+              ) : (
+                <>
+                  <span>ย่อ</span>
+                  <ChevronUp className="w-3.5 h-3.5" />
+                </>
+              )}
             </button>
           </div>
         </div>
 
-        <MonthlyDashboardSummaryChart
-          rows={monthlySummaryRows}
-          activeMonth={monthFilter}
-          onSelectMonth={setMonthFilter}
-        />
+        {!collapsedSections.monthly && (
+          <>
+            <MonthlyDashboardSummaryChart
+              rows={monthlySummaryRows}
+              activeMonth={monthFilter}
+              onSelectMonth={setMonthFilter}
+            />
 
-        <MonthlyAllTopicsPanel
-          dataset={monthlyTopicsDataset}
-          activeMonth={monthFilter}
-          onSelectMonth={setMonthFilter}
-        />
+            <MonthlyAllTopicsPanel
+              dataset={monthlyTopicsDataset}
+              activeMonth={monthFilter}
+              onSelectMonth={setMonthFilter}
+            />
+          </>
+        )}
       </div>
+
+      {/* Daily Patient Statistics Split: Elective vs Emergency */}
+      <DailyScheduleStatsSection
+        recordsBeforeMonthAndSchedule={baseFilteredBeforeMonth}
+        cancelledRecords={cancelledScopedBeforeMonth}
+        activeMonth={monthFilter}
+        scheduleFilter={scheduleFilter}
+        onSelectScheduleFilter={setScheduleFilter}
+        onSelectRecord={onSelectRecord}
+        isCollapsed={Boolean(collapsedSections.daily)}
+        onToggleCollapse={() => toggleCollapsedSection('daily')}
+      />
 
       {/* Pre-op Forms Split: Elective vs Emergency */}
       <div className="bg-white border border-pborder rounded-xl p-5 space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-slate-100">
+        <div
+          className={`flex flex-wrap items-start justify-between gap-2 ${
+            collapsedSections.schedule_split ? '' : 'pb-3 border-b border-slate-100'
+          }`}
+        >
           <div>
             <h3 className="text-sm font-semibold text-[#243040]">
               สรุปใบเยี่ยม Pre-op แยกประเภทผ่าตัด (Elective vs Emergency)
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              เปรียบเทียบสัดส่วนใบ Pre-op สถานะการเยี่ยม ความเสี่ยง (ASA III–VI / DA) และการเยี่ยม Post-op · คลิกการ์ดเพื่อกรองดูข้อมูลทั้งแดชบอร์ด
+              {collapsedSections.schedule_split ? (
+                <span className="font-mono tabular-nums text-slate-600">
+                  รวม <strong className="text-[#243040]">{scheduleSplit.total}</strong> ใบ ·{' '}
+                  <span className="text-pblue-800 font-semibold">
+                    Elective {scheduleSplit.elective.total} ({scheduleSplit.electiveSharePct.toFixed(1)}%)
+                  </span>{' '}
+                  ·{' '}
+                  <span className="text-prose-800 font-semibold">
+                    Emergency {scheduleSplit.emergency.total} ({scheduleSplit.emergencySharePct.toFixed(1)}%)
+                  </span>
+                </span>
+              ) : (
+                'เปรียบเทียบสัดส่วนใบ Pre-op สถานะการเยี่ยม ความเสี่ยง (ASA III–VI / DA) และการเยี่ยม Post-op · คลิกการ์ดเพื่อกรองดูข้อมูลทั้งแดชบอร์ด'
+              )}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -2048,12 +2147,35 @@ export function DashboardView({
                 แสดงทุกเคส
               </button>
             )}
-            <MonthlyToggleButton
-              isOpen={Boolean(openMonthlyCards.schedule_split)}
-              onToggle={() => toggleMonthlyCard('schedule_split')}
-            />
+            {!collapsedSections.schedule_split && (
+              <MonthlyToggleButton
+                isOpen={Boolean(openMonthlyCards.schedule_split)}
+                onToggle={() => toggleMonthlyCard('schedule_split')}
+              />
+            )}
+            <button
+              type="button"
+              onClick={() => toggleCollapsedSection('schedule_split')}
+              aria-expanded={!collapsedSections.schedule_split}
+              className="no-print inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-pborder bg-slate-50 hover:bg-slate-100 text-xs font-medium text-[#243040] transition-colors whitespace-nowrap shrink-0"
+            >
+              {collapsedSections.schedule_split ? (
+                <>
+                  <span>ขยาย</span>
+                  <ChevronDown className="w-3.5 h-3.5" />
+                </>
+              ) : (
+                <>
+                  <span>ย่อ</span>
+                  <ChevronUp className="w-3.5 h-3.5" />
+                </>
+              )}
+            </button>
           </div>
         </div>
+
+        {!collapsedSections.schedule_split && (
+          <>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
           <div className="lg:col-span-5">
@@ -2185,6 +2307,8 @@ export function DashboardView({
             activeMonth={monthFilter}
             onSelectMonth={setMonthFilter}
           />
+        )}
+          </>
         )}
       </div>
 
@@ -2649,6 +2773,8 @@ export function DashboardView({
         records={filtered}
         onSelectRecord={onSelectRecord}
         onSelectRecordPostOp={onSelectRecordPostOp}
+        isCollapsed={Boolean(collapsedSections.visit_coverage)}
+        onToggleCollapse={() => toggleCollapsedSection('visit_coverage')}
       />
 
       {/* ASA I-VI (Elective vs Emergency) & Anesthetic Technique (1. GA & GA+RA · 2. RA & RA+PNB · 3. PNB · 4. MAC) */}

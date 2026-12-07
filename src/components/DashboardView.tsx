@@ -83,6 +83,7 @@ import {
 } from './DashboardCharts';
 import { VisitCoverageSection } from './VisitCoverageSection';
 import { DailyScheduleStatsSection } from './DailyScheduleStatsSection';
+import { MonthlyProductivitySection } from './MonthlyProductivitySection';
 import {
   buildMonthlyAllTopicsDataset,
   InlineMonthlySectionTopic,
@@ -262,7 +263,9 @@ export function DashboardView({
     Partial<Record<InlineMonthlySectionTopic, boolean>>
   >({});
   const [collapsedSections, setCollapsedSections] = useState<
-    Partial<Record<'monthly' | 'daily' | 'schedule_split' | 'visit_coverage', boolean>>
+    Partial<
+      Record<'monthly' | 'daily' | 'schedule_split' | 'visit_coverage' | 'productivity', boolean>
+    >
   >(() => {
     try {
       const raw = localStorage.getItem('bph_dashboard_collapsed_v1');
@@ -274,7 +277,7 @@ export function DashboardView({
     }
   });
   const toggleCollapsedSection = (
-    key: 'monthly' | 'daily' | 'schedule_split' | 'visit_coverage',
+    key: 'monthly' | 'daily' | 'schedule_split' | 'visit_coverage' | 'productivity',
   ) => {
     setCollapsedSections((prev) => {
       const next = { ...prev, [key]: !prev[key] };
@@ -593,14 +596,19 @@ export function DashboardView({
       });
   }, [baseFilteredBeforeMonth, cancelledScopedBeforeMonth]);
 
-  const monthlySummaryRows = useMemo<MonthlyDashboardSummaryRow[]>(() => {
-    const todayIso = getTodayIsoDate();
-    const scoped =
+  const scopedActiveBeforeMonth = useMemo(
+    () =>
       scheduleFilter === 'ALL'
         ? baseFilteredBeforeMonth
         : baseFilteredBeforeMonth.filter(
             (r) => getEffectiveScheduleType(r) === scheduleFilter,
-          );
+          ),
+    [baseFilteredBeforeMonth, scheduleFilter],
+  );
+
+  const monthlySummaryRows = useMemo<MonthlyDashboardSummaryRow[]>(() => {
+    const todayIso = getTodayIsoDate();
+    const scoped = scopedActiveBeforeMonth;
 
     const map = new Map<
       string,
@@ -698,21 +706,16 @@ export function DashboardView({
           v.timedCases > 0 ? Math.round(v.totalMinutes / v.timedCases) : null,
       };
     });
-  }, [baseFilteredBeforeMonth, cancelledScopedBeforeMonth, scheduleFilter]);
+  }, [scopedActiveBeforeMonth, cancelledScopedBeforeMonth]);
 
   const monthlyTopicsDataset = useMemo(
     () =>
       buildMonthlyAllTopicsDataset({
-        scopedActiveBeforeMonth:
-          scheduleFilter === 'ALL'
-            ? baseFilteredBeforeMonth
-            : baseFilteredBeforeMonth.filter(
-                (r) => getEffectiveScheduleType(r) === scheduleFilter,
-              ),
+        scopedActiveBeforeMonth,
         allScheduleActiveBeforeMonth: baseFilteredBeforeMonth,
         cancelledScopedBeforeMonth,
       }),
-    [baseFilteredBeforeMonth, cancelledScopedBeforeMonth, scheduleFilter],
+    [scopedActiveBeforeMonth, baseFilteredBeforeMonth, cancelledScopedBeforeMonth],
   );
 
   const baseFilteredBeforeSchedule = useMemo(() => {
@@ -899,11 +902,13 @@ export function DashboardView({
     const complications = filtered.filter((r) => r.hasComplication).length;
 
     let prcUnits = 0;
+    let lprcUnits = 0;
     let ffpUnits = 0;
     let pltUnits = 0;
     let cryoUnits = 0;
     filtered.forEach((r) => {
       prcUnits += parseInt(r.formData.laboratory.prepPrc || '0', 10) || 0;
+      lprcUnits += parseInt(r.formData.laboratory.prepLprc || '0', 10) || 0;
       ffpUnits += parseInt(r.formData.laboratory.prepFfp || '0', 10) || 0;
       pltUnits += parseInt(r.formData.laboratory.prepPlt || '0', 10) || 0;
       cryoUnits += parseInt(r.formData.laboratory.prepCryo || '0', 10) || 0;
@@ -1645,6 +1650,7 @@ export function DashboardView({
       postOpPct,
       complications,
       prcUnits,
+      lprcUnits,
       ffpUnits,
       pltUnits,
       cryoUnits,
@@ -1891,6 +1897,18 @@ export function DashboardView({
         </div>
       </div>
 
+      {/* Daily Patient Statistics Split: Elective vs Emergency (Topmost section) */}
+      <DailyScheduleStatsSection
+        recordsBeforeMonthAndSchedule={baseFilteredBeforeMonth}
+        cancelledRecords={cancelledScopedBeforeMonth}
+        activeMonth={monthFilter}
+        scheduleFilter={scheduleFilter}
+        onSelectScheduleFilter={setScheduleFilter}
+        onSelectRecord={onSelectRecord}
+        isCollapsed={Boolean(collapsedSections.daily)}
+        onToggleCollapse={() => toggleCollapsedSection('daily')}
+      />
+
       {/* KPI Row — 6 Soft Pastel-Tinted Cards (Sky Blue, Butter Yellow, Old Rose, Mint Green, Blossom Pink, Warm Cream) */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
         <div className="bg-pblue-50/80 border border-pblue-200 rounded-xl p-4">
@@ -1974,10 +1992,10 @@ export function DashboardView({
         <div className="bg-ppink-50/90 border border-ppink-200 rounded-xl p-4">
           <div className="text-xs font-medium text-ppink-800/90">การจองเลือดรวม (Units)</div>
           <div className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-ppink-800">
-            {stats.prcUnits + stats.ffpUnits + stats.pltUnits + stats.cryoUnits}
+            {stats.prcUnits + stats.lprcUnits + stats.ffpUnits + stats.pltUnits + stats.cryoUnits}
           </div>
           <div className="mt-1 text-xs font-mono tabular-nums text-slate-600">
-            PRC {stats.prcUnits} · FFP {stats.ffpUnits} · Plt {stats.pltUnits} · Cryo {stats.cryoUnits}
+            PRC {stats.prcUnits} · LPRC {stats.lprcUnits} · FFP {stats.ffpUnits} · Plt {stats.pltUnits} · Cryo {stats.cryoUnits}
           </div>
         </div>
 
@@ -2094,16 +2112,13 @@ export function DashboardView({
         )}
       </div>
 
-      {/* Daily Patient Statistics Split: Elective vs Emergency */}
-      <DailyScheduleStatsSection
-        recordsBeforeMonthAndSchedule={baseFilteredBeforeMonth}
-        cancelledRecords={cancelledScopedBeforeMonth}
+      {/* Monthly Anesthesia Workload & Productivity */}
+      <MonthlyProductivitySection
+        recordsBeforeMonth={scopedActiveBeforeMonth}
         activeMonth={monthFilter}
-        scheduleFilter={scheduleFilter}
-        onSelectScheduleFilter={setScheduleFilter}
-        onSelectRecord={onSelectRecord}
-        isCollapsed={Boolean(collapsedSections.daily)}
-        onToggleCollapse={() => toggleCollapsedSection('daily')}
+        onSelectMonth={setMonthFilter}
+        isCollapsed={Boolean(collapsedSections.productivity)}
+        onToggleCollapse={() => toggleCollapsedSection('productivity')}
       />
 
       {/* Pre-op Forms Split: Elective vs Emergency */}

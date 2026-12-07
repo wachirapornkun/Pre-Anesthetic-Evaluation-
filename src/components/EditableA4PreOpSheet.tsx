@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   FileEdit,
@@ -49,6 +49,13 @@ import {
 } from './MedicalDiagrams';
 import { ThaiDateInput } from './ThaiDateInput';
 import { Time24Input } from './Time24Input';
+import {
+  DEFAULT_OPERATION_LINES,
+  MAX_OPERATION_CHARS,
+  MAX_OPERATION_LINES,
+  parseOperationEditorLines,
+  serializeOperationEditorLines,
+} from '../utils/operationParser';
 
 interface EditableA4PreOpSheetProps {
   value: PreAnestheticEvaluation;
@@ -111,6 +118,30 @@ export function EditableA4PreOpSheet({
 
   const updateTop = (patch: Partial<PreAnestheticEvaluation>) => {
     onChange({ ...value, ...patch });
+  };
+
+  const [opLines, setOpLines] = useState<string[]>(() =>
+    parseOperationEditorLines(value.operation, DEFAULT_OPERATION_LINES, MAX_OPERATION_LINES),
+  );
+  const lastOpEmittedRef = useRef<string>(value.operation);
+  const opLineRefs = useRef<Array<HTMLInputElement | null>>([]);
+
+  useEffect(() => {
+    if (value.operation !== lastOpEmittedRef.current) {
+      lastOpEmittedRef.current = value.operation;
+      setOpLines(
+        parseOperationEditorLines(value.operation, DEFAULT_OPERATION_LINES, MAX_OPERATION_LINES),
+      );
+    }
+  }, [value.operation]);
+
+  const commitOpLines = (nextLines: string[]) => {
+    const clamped = nextLines.slice(0, MAX_OPERATION_LINES);
+    while (clamped.length < DEFAULT_OPERATION_LINES) clamped.push('');
+    setOpLines(clamped);
+    const serialized = serializeOperationEditorLines(clamped, MAX_OPERATION_CHARS);
+    lastOpEmittedRef.current = serialized;
+    updateTop({ operation: serialized });
   };
 
   const updateFormData = (patch: Partial<PreAnestheticEvaluation['formData']>) => {
@@ -471,7 +502,11 @@ export function EditableA4PreOpSheet({
             </div>
 
             {/* Row 2: Diagnosis & Operation */}
-            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <div
+              className={`flex flex-wrap ${
+                opLines.length > 1 ? 'items-start' : 'items-baseline'
+              } gap-x-3 gap-y-1`}
+            >
               <span className="flex-1 min-w-[230px] inline-flex items-baseline gap-1">
                 <span className="shrink-0">Diagnosis:</span>
                 <input
@@ -482,16 +517,74 @@ export function EditableA4PreOpSheet({
                   className={`${inlineInputBase} flex-1 min-w-[160px]`}
                 />
               </span>
-              <span className="flex-1 min-w-[230px] inline-flex items-baseline gap-1">
-                <span className="shrink-0">Operation:</span>
-                <input
-                  type="text"
-                  value={value.operation}
-                  onChange={(e) => updateTop({ operation: e.target.value })}
-                  placeholder="ระบุหัตถการ / การผ่าตัด"
-                  className={`${inlineInputBase} flex-1 min-w-[160px]`}
-                />
-              </span>
+              <div
+                className={`flex-1 min-w-[240px] flex ${
+                  opLines.length > 1 ? 'items-start' : 'items-baseline'
+                } gap-1.5`}
+              >
+                <div className="shrink-0 flex items-baseline gap-1">
+                  <span>Operation:</span>
+                  {opLines.length < MAX_OPERATION_LINES && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextIdx = opLines.length;
+                        setOpLines((prev) => [...prev, '']);
+                        setTimeout(() => opLineRefs.current[nextIdx]?.focus(), 0);
+                      }}
+                      title="เพิ่มบรรทัด Operation"
+                      className="no-print inline-flex items-center gap-0.5 text-[10px] text-pblue-700 hover:underline whitespace-nowrap"
+                    >
+                      <Plus className="w-2.5 h-2.5" />
+                      เพิ่มบรรทัด
+                    </button>
+                  )}
+                </div>
+                <div className="flex-1 min-w-[160px] space-y-0.5">
+                  {opLines.map((opVal, idx) => (
+                    <div key={`a4_op_line_${idx}`} className="flex items-center gap-1">
+                      {opLines.length > 1 && (
+                        <span className="font-mono text-[10px] text-slate-400 w-3 text-right shrink-0">
+                          {idx + 1}.
+                        </span>
+                      )}
+                      <input
+                        ref={(el) => {
+                          opLineRefs.current[idx] = el;
+                        }}
+                        type="text"
+                        value={opVal}
+                        onChange={(e) => {
+                          const next = [...opLines];
+                          next[idx] = e.target.value.replace(/[\r\n]+/g, ' ');
+                          commitOpLines(next);
+                        }}
+                        maxLength={MAX_OPERATION_CHARS}
+                        placeholder={
+                          idx === 0
+                            ? 'ระบุหัตถการ / การผ่าตัด'
+                            : `หัตถการเพิ่มเติม บรรทัดที่ ${idx + 1}`
+                        }
+                        className={`${inlineInputBase} flex-1 min-w-0`}
+                      />
+                      {idx >= DEFAULT_OPERATION_LINES && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = opLines.filter((_, i) => i !== idx);
+                            commitOpLines(next);
+                          }}
+                          title="ลบบรรทัดนี้"
+                          aria-label={`ลบบรรทัดที่ ${idx + 1}`}
+                          className="no-print text-slate-400 hover:text-red-600 p-0.5 shrink-0"
+                        >
+                          <Trash2 className="w-2.5 h-2.5" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
 
             {/* Row 3: Date of visit, Date of operation, เวลา, Surgeon, ห้อง */}
@@ -1159,7 +1252,7 @@ export function EditableA4PreOpSheet({
                 </div>
                 <div className="no-print flex flex-wrap items-center gap-1 py-0.5">
                   <span className="text-[10px] font-semibold text-slate-600 shrink-0">
-                    ATB:
+                    Pre-med:
                   </span>
                   {PREMED_ANTIBIOTIC_PRESETS.map((abx) => {
                     const isSelected = hasPremedPresetItem(premedRows, abx);
@@ -1250,15 +1343,48 @@ export function EditableA4PreOpSheet({
                   </div>
                 </div>
 
-                <div className="flex items-baseline gap-1 pt-0.5">
-                  <span className="font-semibold shrink-0">on IVF:</span>
-                  <input
-                    type="text"
-                    value={pm.onIvf}
-                    onChange={(e) => updatePremed({ onIvf: e.target.value })}
-                    placeholder="เช่น 0.9% NSS 100 ml/hr"
-                    className={`${inlineInputBase} flex-1`}
-                  />
+                <div className="space-y-1 pt-0.5">
+                  <div className="flex items-baseline gap-1">
+                    <span className="font-semibold shrink-0">on IVF:</span>
+                    <input
+                      type="text"
+                      value={pm.onIvf}
+                      onChange={(e) => updatePremed({ onIvf: e.target.value })}
+                      placeholder="เช่น 0.9% NSS 100 ml/hr"
+                      className={`${inlineInputBase} flex-1`}
+                    />
+                  </div>
+                  {(() => {
+                    const mgText = '50% MgSO4 IV 25 ml/hr';
+                    const raw = (pm.onIvf || '').trim();
+                    const hasMg = /50%\s*MgSO4\s+IV/i.test(raw);
+                    const toggleMg = () => {
+                      const stripped = raw
+                        .replace(/\s*\+\s*50%\s*MgSO4\s+IV(?:\s+[^\s+]+\s*ml\/hr)?/gi, '')
+                        .replace(/^50%\s*MgSO4\s+IV(?:\s+[^\s+]+\s*ml\/hr)?(?:\s*\+\s*)?/i, '')
+                        .trim();
+                      updatePremed({
+                        onIvf: hasMg ? stripped : stripped ? `${stripped} + ${mgText}` : mgText,
+                      });
+                    };
+                    return (
+                      <div className="no-print flex flex-wrap items-center gap-1">
+                        <span className="text-[10px] font-semibold text-slate-500">IVF ด่วน:</span>
+                        <button
+                          type="button"
+                          onClick={toggleMg}
+                          className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[3px] text-[10px] border transition-colors whitespace-nowrap ${
+                            hasMg
+                              ? 'bg-blue-50 border-blue-700 text-blue-900 font-semibold'
+                              : 'bg-slate-50 border-slate-300 text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          <span>{hasMg ? '☑' : '☐'}</span>
+                          <span>{mgText}</span>
+                        </button>
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
             </div>
@@ -1909,6 +2035,7 @@ export function EditableA4PreOpSheet({
                     {(
                       [
                         { k: 'prepPrc', l: 'PRC' },
+                        { k: 'prepLprc', l: 'LPRC' },
                         { k: 'prepFfp', l: 'FFP' },
                         { k: 'prepPlt', l: 'Plt' },
                         { k: 'prepCryo', l: 'Cryo' },

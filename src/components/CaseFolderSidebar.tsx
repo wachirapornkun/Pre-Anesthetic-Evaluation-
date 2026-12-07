@@ -29,6 +29,7 @@ import {
   PreAnestheticEvaluation,
 } from '../types/evaluation';
 import { ThaiDateInput } from './ThaiDateInput';
+import { formatOperationDisplay } from '../utils/operationParser';
 
 interface CaseFolderSidebarProps {
   records: PreAnestheticEvaluation[];
@@ -547,7 +548,7 @@ export function CaseFolderSidebar({
                                   </span>
                                 </div>
                                 <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                                  {item.operation || item.diagnosis || '—'}
+                                  {formatOperationDisplay(item.operation) || item.diagnosis || '—'}
                                 </div>
                                 <div className="flex items-center justify-between gap-2 mt-1 text-[10px]">
                                   <span className="inline-flex items-center gap-1.5">

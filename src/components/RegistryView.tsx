@@ -62,6 +62,7 @@ import {
   exportAllEvaluationsJson,
   exportEvaluationsCsv,
 } from '../utils/exportReports';
+import { formatOperationDisplay } from '../utils/operationParser';
 import {
   downloadPrintableHtmlFile,
   tryPrintViaHiddenIframe,
@@ -763,7 +764,7 @@ export function RegistryView({
                 r.age ? ` <span style="color:#475569;">(${escapeHtml(r.age)} ปี)</span>` : ''
               }</td>
               <td style="white-space:nowrap;">${escapeHtml(r.bed ? `เตียง ${r.bed}` : '—')}<br/><span style="font-size:10px;color:#475569;">HN ${escapeHtml(r.hn || '—')}</span></td>
-              <td>${escapeHtml(r.operation || r.diagnosis || '—')}<br/><span style="font-size:10px;color:#475569;">ผ่าตัด: ${
+              <td>${escapeHtml(formatOperationDisplay(r.operation) || r.diagnosis || '—')}<br/><span style="font-size:10px;color:#475569;">ผ่าตัด: ${
                 r.dateOfOperation ? escapeHtml(formatShortThaiDate(r.dateOfOperation)) : 'ยังไม่ระบุ'
               }${r.orRoom ? ` · ${escapeHtml(r.orRoom)}` : ''}</span></td>
               <td style="text-align:center;white-space:nowrap;">${preCell}</td>
@@ -1560,7 +1561,7 @@ export function RegistryView({
                       r.operationTime ? `เวลา ${r.operationTime}` : '',
                       r.orRoom ? `${r.orRoom}${r.caseOrder ? ` #${r.caseOrder}` : ''}` : '',
                       isEmergency ? 'Emergency' : 'Elective',
-                      r.operation ? `หัตถการ: ${r.operation}` : '',
+                      r.operation ? `หัตถการ: ${formatOperationDisplay(r.operation)}` : '',
                       r.diagnosis ? `Dx: ${r.diagnosis}` : '',
                       r.surgeon ? `แพทย์: ${r.surgeon}` : '',
                     ]
@@ -1697,7 +1698,7 @@ export function RegistryView({
                               {r.caseOrder ? `#${r.caseOrder}` : ''}
                             </span>
                           ) : null}
-                          <span>{r.operation || r.diagnosis || '—'}</span>
+                          <span>{formatOperationDisplay(r.operation) || r.diagnosis || '—'}</span>
                         </td>
 
                         {/* 5. Pre-op Checklist (single line, kept prominently visible) */}

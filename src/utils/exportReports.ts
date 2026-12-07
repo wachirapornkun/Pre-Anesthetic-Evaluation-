@@ -26,6 +26,12 @@ import {
   summarizePostOpComplications,
 } from '../types/evaluation';
 import { formatTime24 } from '../components/Time24Input';
+import {
+  DEFAULT_OPERATION_LINES,
+  formatOperationDisplay,
+  MAX_OPERATION_LINES,
+  parseOperationEditorLines,
+} from './operationParser';
 
 function escapeCsvCell(val: string | number | boolean): string {
   const s = String(val ?? '');
@@ -87,7 +93,7 @@ export function exportEvaluationsCsv(records: PreAnestheticEvaluation[], filenam
     'Consult Med/Cardio',
     'Anesthetic Plan',
     'Blood Group',
-    'Blood Prep (PRC/FFP/Plt/Cryo)',
+    'Blood Prep (PRC/LPRC/FFP/Plt/Cryo)',
     'Post-Op Complication',
     'Surgery Postponed (เลื่อนผ่าตัด)',
     'Original Operation Date (วันผ่าตัดเดิม)',
@@ -119,7 +125,7 @@ export function exportEvaluationsCsv(records: PreAnestheticEvaluation[], filenam
       r.caseOrder || '',
       r.surgeon || '',
       r.diagnosis,
-      r.operation,
+      formatOperationDisplay(r.operation),
       r.asaClass,
       r.asaEmergency ? 'E' : '',
       fd.physicalExam.bw,
@@ -357,9 +363,20 @@ export function exportSingleHtmlReport(record: PreAnestheticEvaluation) {
         Ward: ${blankSlot(formatWardWithBed(record.ward, record.bed), 64)} &nbsp;
         สาขา: ${blankSlot(record.specialty, 60)}
       </div>
-      <div class="field">
-        Diagnosis: ${blankSlot(record.diagnosis, 230)} &nbsp;
-        Operation: ${blankSlot(record.operation, 240)}
+      <div class="field" style="display:flex;gap:12px;align-items:flex-start;">
+        <div style="flex:1;">Diagnosis: ${blankSlot(record.diagnosis, 210)}</div>
+        <div style="flex:1;display:flex;gap:4px;align-items:flex-start;">
+          <span>Operation:</span>
+          <div style="flex:1;display:flex;flex-direction:column;gap:2px;">
+            ${parseOperationEditorLines(
+              record.operation,
+              DEFAULT_OPERATION_LINES,
+              MAX_OPERATION_LINES,
+            )
+              .map((opLine) => blankSlot(opLine, 210))
+              .join('')}
+          </div>
+        </div>
       </div>
       <div class="field">
         Date of visit: ${blankSlot(formatThaiDateBE(record.dateOfVisit), 74)} &nbsp;
@@ -518,7 +535,7 @@ export function exportSingleHtmlReport(record: PreAnestheticEvaluation) {
                 .join(' · ')}</div>`
             : ''
         }
-        <div class="field" style="white-space:nowrap;font-size:10px;"><strong>Group เลือด</strong> ${blankSlot(lab.bloodGroup, 24)} · ${checkMark(Boolean(lab.prepTs), 'T&S')} PRC ${blankSlot(lab.prepPrc, 20)}u FFP ${blankSlot(lab.prepFfp, 20)}u Plt ${blankSlot(lab.prepPlt, 20)}u Cryo ${blankSlot(lab.prepCryo, 20)}u</div>
+        <div class="field" style="font-size:9.5px;line-height:1.45;"><strong>Group เลือด</strong> ${blankSlot(lab.bloodGroup, 24)} · ${checkMark(Boolean(lab.prepTs), 'T&S')} PRC ${blankSlot(lab.prepPrc, 20)}u LPRC ${blankSlot(lab.prepLprc, 20)}u FFP ${blankSlot(lab.prepFfp, 20)}u Plt ${blankSlot(lab.prepPlt, 20)}u Cryo ${blankSlot(lab.prepCryo, 20)}u</div>
         <div class="field">${BLOOD_PREP_STATUS_OPTIONS.map((opt) =>
           checkMark(
             (lab.prepStatuses || []).includes(opt.value),

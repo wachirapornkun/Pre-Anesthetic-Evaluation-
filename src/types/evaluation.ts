@@ -85,9 +85,14 @@ export const DEFAULT_OXYGEN_OTHER_PRESETS = [
 export const PREMED_ANTIBIOTIC_PRESETS = [
   'Cefazolin 1 gm มา OR',
   'Cefazolin 2 gm มา OR',
+  'Cefazolin 2 gm IV ก่อนมา OR',
   'Ceftriaxone 2 gm มา OR',
   'Metronidazole 500 mg มา OR',
   'Cefazolin 1 gm IV q 6 hr',
+  'Duratocin 100 mcg มา OR',
+  'Transamine 1 gm มา OR',
+  '0.3 M sodium citrate 30 ml @',
+  'Plasil 10 mg IV ก่อนมา OR',
 ] as const;
 
 export const DRUG_ADDICTION_OPTIONS = [
@@ -333,6 +338,7 @@ export interface LaboratoryData {
   bloodRh?: BloodRh;
   prepTs: boolean;
   prepPrc: string;
+  prepLprc?: string;
   prepFfp: string;
   prepPlt: string;
   prepCryo?: string;
@@ -2651,6 +2657,7 @@ export function createEmptyEvaluation(
         bloodRh: '',
         prepTs: false,
         prepPrc: '',
+        prepLprc: '',
         prepFfp: '',
         prepPlt: '',
         prepCryo: '',
@@ -3253,6 +3260,7 @@ export function sanitizeEvaluationForFirestore(
             : '',
         prepTs: Boolean(fd.laboratory.prepTs),
         prepPrc: clampStr(fd.laboratory.prepPrc, 20),
+        prepLprc: clampStr(fd.laboratory.prepLprc ?? '', 20),
         prepFfp: clampStr(fd.laboratory.prepFfp, 20),
         prepPlt: clampStr(fd.laboratory.prepPlt, 20),
         prepCryo: clampStr(fd.laboratory.prepCryo ?? '', 20),
@@ -3586,6 +3594,7 @@ export function formatBloodPrepSummary(lab: LaboratoryData): string {
   if (bg) parts.push(`Gr. ${bg}`);
   if (lab.prepTs) parts.push('T&S');
   if (lab.prepPrc.trim()) parts.push(`PRC ${lab.prepPrc.trim()}u`);
+  if ((lab.prepLprc ?? '').trim()) parts.push(`LPRC ${(lab.prepLprc ?? '').trim()}u`);
   if (lab.prepFfp.trim()) parts.push(`FFP ${lab.prepFfp.trim()}u`);
   if (lab.prepPlt.trim()) parts.push(`Plt ${lab.prepPlt.trim()}u`);
   if ((lab.prepCryo ?? '').trim()) parts.push(`Cryo ${(lab.prepCryo ?? '').trim()}u`);

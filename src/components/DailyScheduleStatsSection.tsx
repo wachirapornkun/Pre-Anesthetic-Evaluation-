@@ -13,6 +13,7 @@ import {
   PreAnestheticEvaluation,
 } from '../types/evaluation';
 import { getIntegerChartAxis } from './DashboardCharts';
+import { formatOperationDisplay } from '../utils/operationParser';
 
 export interface DailyScheduleStatsSectionProps {
   /** Active (non-cancelled) records already filtered by ward, operation, and ASA */
@@ -971,7 +972,7 @@ export function DailyScheduleStatsSection({
                                     </span>
                                     <span className="text-slate-400">·</span>
                                     <span className="text-slate-600 truncate max-w-[260px]">
-                                      {rec.operation || rec.diagnosis || 'ไม่ระบุหัตถการ'}
+                                      {formatOperationDisplay(rec.operation) || rec.diagnosis || 'ไม่ระบุหัตถการ'}
                                     </span>
                                   </div>
                                   <div className="flex items-center gap-2 text-[11px] shrink-0 font-mono tabular-nums">

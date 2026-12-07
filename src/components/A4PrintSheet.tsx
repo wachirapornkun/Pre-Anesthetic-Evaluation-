@@ -25,6 +25,11 @@ import {
   MallampatiSelector,
 } from './MedicalDiagrams';
 import { formatTime24 } from './Time24Input';
+import {
+  DEFAULT_OPERATION_LINES,
+  MAX_OPERATION_LINES,
+  parseOperationEditorLines,
+} from '../utils/operationParser';
 
 interface A4PrintSheetProps {
   evaluation: PreAnestheticEvaluation;
@@ -167,16 +172,39 @@ export function A4PrintSheet({ evaluation, previewMode = false }: A4PrintSheetPr
           </div>
 
           {/* Row 2: Diagnosis & Operation */}
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-            <span className="flex-1 min-w-[220px] inline-flex items-baseline gap-1">
-              <span className="shrink-0">Diagnosis:</span>
-              {writeBlank(evaluation.diagnosis, 'min-w-[160px] flex-1')}
-            </span>
-            <span className="flex-1 min-w-[220px] inline-flex items-baseline gap-1">
-              <span className="shrink-0">Operation:</span>
-              {writeBlank(evaluation.operation, 'min-w-[160px] flex-1')}
-            </span>
-          </div>
+          {(() => {
+            const printOpLines = parseOperationEditorLines(
+              evaluation.operation,
+              DEFAULT_OPERATION_LINES,
+              MAX_OPERATION_LINES,
+            );
+            return (
+              <div
+                className={`flex flex-wrap ${
+                  printOpLines.length > 1 ? 'items-start' : 'items-baseline'
+                } gap-x-3 gap-y-0.5`}
+              >
+                <span className="flex-1 min-w-[220px] inline-flex items-baseline gap-1">
+                  <span className="shrink-0">Diagnosis:</span>
+                  {writeBlank(evaluation.diagnosis, 'min-w-[160px] flex-1')}
+                </span>
+                <div
+                  className={`flex-1 min-w-[220px] flex ${
+                    printOpLines.length > 1 ? 'items-start' : 'items-baseline'
+                  } gap-1`}
+                >
+                  <span className="shrink-0">Operation:</span>
+                  <div className="flex-1 min-w-[160px] flex flex-col gap-0.5">
+                    {printOpLines.map((opLine, idx) => (
+                      <React.Fragment key={`print_op_line_${idx}`}>
+                        {writeBlank(opLine, 'w-full')}
+                      </React.Fragment>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Row 3: Date of visit, Date of operation, เวลา, Surgeon, ห้อง */}
           <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
@@ -754,6 +782,7 @@ export function A4PrintSheet({ evaluation, previewMode = false }: A4PrintSheetPr
                     <span className={lab.prepTs ? 'font-bold' : ''}>T&amp;S</span>
                   </span>
                   <span className="whitespace-nowrap">PRC {writeBlank(lab.prepPrc, 'min-w-[18px]', { mono: true })}u</span>
+                  <span className="whitespace-nowrap">LPRC {writeBlank(lab.prepLprc, 'min-w-[18px]', { mono: true })}u</span>
                   <span className="whitespace-nowrap">FFP {writeBlank(lab.prepFfp, 'min-w-[18px]', { mono: true })}u</span>
                   <span className="whitespace-nowrap">Plt {writeBlank(lab.prepPlt, 'min-w-[18px]', { mono: true })}u</span>
                   <span className="whitespace-nowrap">Cryo {writeBlank(lab.prepCryo, 'min-w-[18px]', { mono: true })}u</span>

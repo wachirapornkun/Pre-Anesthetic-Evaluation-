@@ -60,6 +60,7 @@ export interface MonthlyTopicRow {
   postOpExcluded: number;
   // Blood Units
   prcUnits: number;
+  lprcUnits: number;
   ffpUnits: number;
   pltUnits: number;
   cryoUnits: number;
@@ -223,6 +224,7 @@ export function buildMonthlyAllTopicsDataset(params: {
     postOpDone: number;
     postOpTarget: number;
     prcUnits: number;
+    lprcUnits: number;
     ffpUnits: number;
     pltUnits: number;
     cryoUnits: number;
@@ -299,6 +301,7 @@ export function buildMonthlyAllTopicsDataset(params: {
       postOpDone: 0,
       postOpTarget: 0,
       prcUnits: 0,
+      lprcUnits: 0,
       ffpUnits: 0,
       pltUnits: 0,
       cryoUnits: 0,
@@ -388,6 +391,7 @@ export function buildMonthlyAllTopicsDataset(params: {
 
     const lab = r.formData?.laboratory;
     acc.prcUnits += parseInt(lab?.prepPrc || '0', 10) || 0;
+    acc.lprcUnits += parseInt(lab?.prepLprc || '0', 10) || 0;
     acc.ffpUnits += parseInt(lab?.prepFfp || '0', 10) || 0;
     acc.pltUnits += parseInt(lab?.prepPlt || '0', 10) || 0;
     acc.cryoUnits += parseInt(lab?.prepCryo || '0', 10) || 0;
@@ -647,7 +651,8 @@ export function buildMonthlyAllTopicsDataset(params: {
 
   const rows: MonthlyTopicRow[] = Array.from(accMap.entries()).map(([monthKey, acc]) => {
     const lbl = formatThaiMonthYearLabel(monthKey);
-    const totalBloodUnits = acc.prcUnits + acc.ffpUnits + acc.pltUnits + acc.cryoUnits;
+    const totalBloodUnits =
+      acc.prcUnits + acc.lprcUnits + acc.ffpUnits + acc.pltUnits + acc.cryoUnits;
     const durGroups = {} as MonthlyTopicRow['durGroups'];
     (['GA_GA_RA', 'RA_RA_PNB', 'PNB', 'MAC'] as AnesthesiaDurationDetailGroupKey[]).forEach(
       (gk) => {
@@ -689,6 +694,7 @@ export function buildMonthlyAllTopicsDataset(params: {
           : 0,
       postOpExcluded: Math.max(0, acc.total - acc.postOpTarget),
       prcUnits: acc.prcUnits,
+      lprcUnits: acc.lprcUnits,
       ffpUnits: acc.ffpUnits,
       pltUnits: acc.pltUnits,
       cryoUnits: acc.cryoUnits,
@@ -821,6 +827,7 @@ export function MonthlyAllTopicsPanel({
     if (activeTab === 'overview_blood') {
       series = [
         { key: 'prc', label: 'PRC (u)', color: '#c98392', getVal: (r) => r.prcUnits },
+        { key: 'lprc', label: 'LPRC (u)', color: '#a78bfa', getVal: (r) => r.lprcUnits },
         { key: 'ffp', label: 'FFP (u)', color: '#e4be5b', getVal: (r) => r.ffpUnits },
         { key: 'plt', label: 'Plt (u)', color: '#72b1e4', getVal: (r) => r.pltUnits },
         { key: 'cryo', label: 'Cryo (u)', color: '#75c69f', getVal: (r) => r.cryoUnits },
@@ -910,6 +917,7 @@ export function MonthlyAllTopicsPanel({
       postOpDone: 0,
       postOpTarget: 0,
       prcUnits: 0,
+      lprcUnits: 0,
       ffpUnits: 0,
       pltUnits: 0,
       cryoUnits: 0,
@@ -960,6 +968,7 @@ export function MonthlyAllTopicsPanel({
       out.postOpDone += r.postOpDone;
       out.postOpTarget += r.postOpTarget;
       out.prcUnits += r.prcUnits;
+      out.lprcUnits += r.lprcUnits;
       out.ffpUnits += r.ffpUnits;
       out.pltUnits += r.pltUnits;
       out.cryoUnits += r.cryoUnits;
@@ -1274,6 +1283,7 @@ export function MonthlyAllTopicsPanel({
                 <th className="py-1.5 px-2 font-semibold text-right whitespace-nowrap text-pblue-800">เยี่ยม Pre-op</th>
                 <th className="py-1.5 px-2 font-semibold text-right whitespace-nowrap text-pgreen-800">เยี่ยม Post-op</th>
                 <th className="py-1.5 px-2 font-semibold text-right whitespace-nowrap">PRC (u)</th>
+                <th className="py-1.5 px-2 font-semibold text-right whitespace-nowrap">LPRC (u)</th>
                 <th className="py-1.5 px-2 font-semibold text-right whitespace-nowrap">FFP (u)</th>
                 <th className="py-1.5 px-2 font-semibold text-right whitespace-nowrap">Plt (u)</th>
                 <th className="py-1.5 px-2 font-semibold text-right whitespace-nowrap">Cryo (u)</th>
@@ -1305,6 +1315,7 @@ export function MonthlyAllTopicsPanel({
                     {r.postOpDone}/{r.postOpTarget} ({r.postOpPct.toFixed(0)}%)
                   </td>
                   <td className="py-2 px-2 text-right">{r.prcUnits}</td>
+                  <td className="py-2 px-2 text-right">{r.lprcUnits}</td>
                   <td className="py-2 px-2 text-right">{r.ffpUnits}</td>
                   <td className="py-2 px-2 text-right">{r.pltUnits}</td>
                   <td className="py-2 px-2 text-right">{r.cryoUnits}</td>
@@ -1333,6 +1344,7 @@ export function MonthlyAllTopicsPanel({
                   %)
                 </td>
                 <td className="py-2 px-2 text-right">{totals.prcUnits}</td>
+                <td className="py-2 px-2 text-right">{totals.lprcUnits}</td>
                 <td className="py-2 px-2 text-right">{totals.ffpUnits}</td>
                 <td className="py-2 px-2 text-right">{totals.pltUnits}</td>
                 <td className="py-2 px-2 text-right">{totals.cryoUnits}</td>

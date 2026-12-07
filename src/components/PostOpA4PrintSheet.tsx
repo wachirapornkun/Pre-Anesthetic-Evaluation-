@@ -13,6 +13,7 @@ import {
   PreAnestheticEvaluation,
 } from '../types/evaluation';
 import { formatTime24 } from './Time24Input';
+import { formatOperationDisplay } from '../utils/operationParser';
 
 interface PostOpA4PrintSheetProps {
   evaluation: PreAnestheticEvaluation;
@@ -118,7 +119,7 @@ export function PostOpA4PrintSheet({
           <strong>Ward:</strong> {formatWardWithBed(evaluation.ward, evaluation.bed) || '________'}
         </span>
         <span>
-          <strong>Op:</strong> {evaluation.operation || '______________'}
+          <strong>Op:</strong> {formatOperationDisplay(evaluation.operation) || '______________'}
         </span>
         <span>
           <strong>Date of Op:</strong>{' '}

@@ -43,6 +43,7 @@ import { OperationInput } from './OperationInput';
 import { ThaiDateInput } from './ThaiDateInput';
 import { Time24Input } from './Time24Input';
 import { handleFormTabNavigation } from '../utils/formTabNavigation';
+import { formatOperationDisplay } from '../utils/operationParser';
 
 interface PostOpEvaluationFormProps {
   value: PreAnestheticEvaluation;
@@ -505,7 +506,7 @@ export function PostOpEvaluationForm({
                     {rec.patientName || 'ไม่ระบุชื่อ'}
                     {rec.age ? ` (${rec.age} ปี)` : ''}
                     {rec.hn ? ` · HN ${rec.hn}` : ''}
-                    {rec.operation ? ` · ${rec.operation}` : ''}
+                    {rec.operation ? ` · ${formatOperationDisplay(rec.operation)}` : ''}
                     {rec.dateOfOperation ? ` [${formatThaiDateBE(rec.dateOfOperation)}]` : ''}
                   </option>
                 ))}
@@ -549,7 +550,10 @@ export function PostOpEvaluationForm({
                 AN: <strong className="text-slate-900">{value.an || '—'}</strong>
               </span>
               <span>
-                Operation: <strong className="text-slate-900">{value.operation || '—'}</strong>
+                Operation:{' '}
+                <strong className="text-slate-900">
+                  {formatOperationDisplay(value.operation) || '—'}
+                </strong>
               </span>
               {value.asaClass && (
                 <span className="font-mono tabular-nums">

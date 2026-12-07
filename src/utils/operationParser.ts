@@ -3,6 +3,42 @@ export interface ParsedOperationComponent {
   label: string;
 }
 
+export function splitOperationLines(rawOperation: string | undefined | null): string[] {
+  return (rawOperation || '')
+    .split(/[\r\n]+/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+export function formatOperationDisplay(rawOperation: string | undefined | null): string {
+  return splitOperationLines(rawOperation).join(' + ');
+}
+
+export const DEFAULT_OPERATION_LINES = 1;
+export const MAX_OPERATION_LINES = 6;
+export const MAX_OPERATION_CHARS = 300;
+
+export function parseOperationEditorLines(
+  rawOperation: string | undefined | null,
+  minLines = DEFAULT_OPERATION_LINES,
+  maxLines = MAX_OPERATION_LINES,
+): string[] {
+  const parts = (rawOperation || '').split(/\r?\n/);
+  while (parts.length < minLines) parts.push('');
+  return parts.slice(0, maxLines);
+}
+
+export function serializeOperationEditorLines(
+  lines: string[],
+  maxChars = MAX_OPERATION_CHARS,
+): string {
+  const cleaned = lines.map((line) => line.replace(/[\r\n]+/g, ' '));
+  while (cleaned.length > 0 && cleaned[cleaned.length - 1].trim() === '') {
+    cleaned.pop();
+  }
+  return cleaned.join('\n').slice(0, maxChars);
+}
+
 const SINGLE_PHRASE_PATTERNS: RegExp[] = [
   /^(?:i\s*&\s*d|incision\s+(?:and|&)\s+drainage)$/i,
   /^(?:d\s*&\s*c|dilat?ation\s+(?:and|&)\s+curettage)$/i,
@@ -226,14 +262,19 @@ function canonicalizeOperationPiece(rawPiece: string): ParsedOperationComponent 
 export function extractOperationComponents(
   rawOperation: string | undefined | null,
 ): ParsedOperationComponent[] {
-  const cleaned = (rawOperation || '').trim().replace(/\s+/g, ' ');
-  if (!cleaned) return [];
+  const rawLines = splitOperationLines(rawOperation).map((line) =>
+    line.replace(/\s+/g, ' '),
+  );
+  if (rawLines.length === 0) return [];
 
-  // 1. Primary explicit multi-operation delimiters: "+", ",", ";"
-  const primaryChunks = splitOutsideParens(cleaned, /\s*(?:\+|;|(?<!\d),(?!\d))\s*/)
-    .filter((_, idx) => idx % 2 === 0)
-    .map((s) => s.trim())
-    .filter(Boolean);
+  // 1. Primary explicit multi-operation delimiters: newline, "+", ",", ";"
+  const primaryChunks = rawLines
+    .flatMap((line) =>
+      splitOutsideParens(line, /\s*(?:\+|;|(?<!\d),(?!\d))\s*/)
+        .filter((_, idx) => idx % 2 === 0)
+        .map((s) => s.trim())
+        .filter(Boolean),
+    );
 
   // 2. Secondary connectors: "c", "c̄", "with", "w/", "and", "&", "/"
   const splitPieces: string[] = [];

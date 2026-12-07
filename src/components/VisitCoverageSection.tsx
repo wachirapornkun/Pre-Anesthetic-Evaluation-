@@ -22,6 +22,7 @@ import {
   PostOpExclusionReason,
   PreAnestheticEvaluation,
 } from '../types/evaluation';
+import { formatOperationDisplay } from '../utils/operationParser';
 
 interface VisitCoverageSectionProps {
   records: PreAnestheticEvaluation[];
@@ -1591,7 +1592,7 @@ export function VisitCoverageSection({
                                         )}
                                       </div>
                                       <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                                        {rec.operation || rec.diagnosis || 'ยังไม่ระบุหัตถการ'}
+                                        {formatOperationDisplay(rec.operation) || rec.diagnosis || 'ยังไม่ระบุหัตถการ'}
                                         {nvReason ? ` · ไม่ได้เยี่ยม Pre-op: ${nvReason}` : ''}
                                       </div>
                                     </div>

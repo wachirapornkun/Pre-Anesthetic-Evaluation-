@@ -588,6 +588,7 @@ export function PreAnestheticForm({
       updateLabPatch({
         prepTs: false,
         prepPrc: '',
+        prepLprc: '',
         prepFfp: '',
         prepPlt: '',
         prepCryo: '',
@@ -608,7 +609,7 @@ export function PreAnestheticForm({
   };
 
   const updateBloodPrepUnit = (
-    field: 'prepPrc' | 'prepFfp' | 'prepPlt' | 'prepCryo',
+    field: 'prepPrc' | 'prepLprc' | 'prepFfp' | 'prepPlt' | 'prepCryo',
     val: string,
   ) => {
     const current = Array.isArray(lab.prepStatuses) ? lab.prepStatuses : [];
@@ -2500,52 +2501,67 @@ export function PreAnestheticForm({
 
             {/* 1.5 Previous operation / anesthesia */}
             <div className="space-y-1.5 pt-1">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-700">
-                  1.5 Previous operation / anesthesia
-                </span>
-                {h.previousOps.length < 8 && (
-                  <button
-                    type="button"
-                    onClick={() => updateHistory({ previousOps: [...h.previousOps, ''] })}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-blue-800 hover:text-blue-900"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    เพิ่มรายการ
-                  </button>
-                )}
-              </div>
-              <div className="space-y-1.5">
-                {h.previousOps.map((op, idx) => (
-                  <div key={idx} className="flex items-center gap-2">
-                    <span className="font-mono text-xs text-slate-500 w-4">{idx + 1}.</span>
-                    <input
-                      type="text"
-                      value={op}
-                      onChange={(e) => {
-                        const next = [...h.previousOps];
-                        next[idx] = e.target.value;
-                        updateHistory({ previousOps: next });
-                      }}
-                      placeholder="ประวัติผ่าตัด / วิธีระงับความรู้สึก"
-                      className={`${inputBase} flex-1 text-xs`}
-                    />
-                    {h.previousOps.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const next = h.previousOps.filter((_, i) => i !== idx);
-                          updateHistory({ previousOps: next });
-                        }}
-                        aria-label="ลบประวัติผ่าตัด"
-                        className="p-1 text-slate-400 hover:text-red-600"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
+              {(() => {
+                const prevOpRows =
+                  h.previousOps.length >= 2
+                    ? h.previousOps
+                    : [
+                        ...h.previousOps,
+                        ...Array<string>(Math.max(0, 2 - h.previousOps.length)).fill(''),
+                      ];
+                return (
+                  <>
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-slate-700">
+                        1.5 Previous operation / anesthesia
+                      </span>
+                      {prevOpRows.length < 8 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateHistory({ previousOps: [...prevOpRows, ''] })
+                          }
+                          className="inline-flex items-center gap-1 text-xs font-medium text-blue-800 hover:text-blue-900"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          เพิ่มบรรทัด
+                        </button>
+                      )}
+                    </div>
+                    <div className="space-y-1.5">
+                      {prevOpRows.map((op, idx) => (
+                        <div key={idx} className="flex items-center gap-2">
+                          <span className="font-mono text-xs text-slate-500 w-4">{idx + 1}.</span>
+                          <input
+                            type="text"
+                            value={op}
+                            onChange={(e) => {
+                              const next = [...prevOpRows];
+                              next[idx] = e.target.value;
+                              updateHistory({ previousOps: next });
+                            }}
+                            placeholder="ประวัติผ่าตัด / วิธีระงับความรู้สึก"
+                            className={`${inputBase} flex-1 text-xs`}
+                          />
+                          {prevOpRows.length > 2 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next = prevOpRows.filter((_, i) => i !== idx);
+                                updateHistory({ previousOps: next });
+                              }}
+                              aria-label="ลบประวัติผ่าตัด"
+                              className="p-1 text-slate-400 hover:text-red-600"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                );
+              })()}
               <div className="flex items-center gap-2 pt-1">
                 <span className="text-xs text-slate-600 shrink-0">complication</span>
                 <input
@@ -3125,10 +3141,10 @@ export function PreAnestheticForm({
               ยากลุ่ม Calcium Channel Blocker (CCB) และ Beta-blocker ที่ระบุในหัวข้อ 1.4 Medication จะถูกสั่งเป็นยา Premedication อัตโนมัติในรูปแบบ &quot;ชื่อยา เวลา 06.00 น. เช้าวันผ่าตัด&quot;
             </p>
 
-            {/* Quick-pick Antibiotic (ATB) Premedication presets */}
+            {/* Quick-pick Pre-med / Antibiotic (ATB) Premedication presets */}
             <div className="border border-slate-200 rounded-lg p-2 bg-slate-50/60 space-y-1.5">
               <div className="text-[11px] font-semibold text-slate-700">
-                ยา Antibiotic (ATB) ด่วน
+                ยา Pre-med / Antibiotic (ATB) ด่วน
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
                 {PREMED_ANTIBIOTIC_PRESETS.map((abx) => {
@@ -3304,6 +3320,20 @@ export function PreAnestheticForm({
                 const cleanVal = (v: string) =>
                   v && !/^[._…]+$/.test(v.trim()) ? v.trim() : '';
                 const rawIvf = (pm.onIvf || '').trim();
+                const MGSO4_TEXT = '50% MgSO4 IV 25 ml/hr';
+                const hasMgso4 = /50%\s*MgSO4\s+IV/i.test(rawIvf);
+                const stripMgso4 = (text: string) =>
+                  text
+                    .replace(/\s*\+\s*50%\s*MgSO4\s+IV(?:\s+[^\s+]+\s*ml\/hr)?/gi, '')
+                    .replace(/^50%\s*MgSO4\s+IV(?:\s+[^\s+]+\s*ml\/hr)?(?:\s*\+\s*)?/i, '')
+                    .trim();
+                const withMgso4Flag = (baseText: string, includeMgso4: boolean) => {
+                  const cleanBase = stripMgso4(baseText);
+                  if (!includeMgso4) return cleanBase;
+                  return cleanBase ? `${cleanBase} + ${MGSO4_TEXT}` : MGSO4_TEXT;
+                };
+                const baseIvf = stripMgso4(rawIvf);
+
                 let activePreset: IvfPresetKey | '' = '';
                 let nssMl = '';
                 let kclMeq = '';
@@ -3311,7 +3341,7 @@ export function PreAnestheticForm({
 
                 const kclMatch =
                   /^NSS\s+([^\s+]+)\s*ml\s*\+\s*KCl\s+([^\s]+)\s*mEq(?:\s+IV\s+rate\s+([^\s]+)\s*ml\/hr)?/i.exec(
-                    rawIvf,
+                    baseIvf,
                   );
                 if (kclMatch) {
                   activePreset = 'nss_kcl';
@@ -3324,7 +3354,7 @@ export function PreAnestheticForm({
                     const m = new RegExp(
                       `^${escaped}(?:\\s+IV\\s+rate\\s+([^\\s]+)\\s*ml\\/hr)?`,
                       'i',
-                    ).exec(rawIvf);
+                    ).exec(baseIvf);
                     if (m) {
                       activePreset = item.key;
                       ivRate = cleanVal(m[1] || '');
@@ -3338,13 +3368,16 @@ export function PreAnestheticForm({
                   opts: { nssMl?: string; kclMeq?: string; rate?: string },
                 ) => {
                   const r = opts.rate?.trim() || '......';
+                  let baseOut = '';
                   if (preset === 'nss_kcl') {
                     const v = opts.nssMl?.trim() || '......';
                     const k = opts.kclMeq?.trim() || '......';
-                    return `NSS ${v} ml + KCl ${k} mEq IV rate ${r} ml/hr`;
+                    baseOut = `NSS ${v} ml + KCl ${k} mEq IV rate ${r} ml/hr`;
+                  } else {
+                    const found = stdPresets.find((x) => x.key === preset);
+                    baseOut = `${found?.prefix || 'NSS 1000 ml'} IV rate ${r} ml/hr`;
                   }
-                  const found = stdPresets.find((x) => x.key === preset);
-                  return `${found?.prefix || 'NSS 1000 ml'} IV rate ${r} ml/hr`;
+                  return withMgso4Flag(baseOut, hasMgso4);
                 };
 
                 return (
@@ -3365,7 +3398,7 @@ export function PreAnestheticForm({
                       )}
                     </div>
 
-                    {/* 5 IVF fluid presets */}
+                    {/* IVF fluid presets */}
                     <div className="flex flex-wrap items-center gap-1.5">
                       {stdPresets.map((item) => {
                         const isSelected = activePreset === item.key;
@@ -3376,7 +3409,7 @@ export function PreAnestheticForm({
                             onClick={() =>
                               updatePremed({
                                 onIvf: isSelected
-                                  ? ''
+                                  ? withMgso4Flag('', hasMgso4)
                                   : buildIvfText(item.key, { rate: ivRate }),
                               })
                             }
@@ -3392,7 +3425,7 @@ export function PreAnestheticForm({
                           updatePremed({
                             onIvf:
                               activePreset === 'nss_kcl'
-                                ? ''
+                                ? withMgso4Flag('', hasMgso4)
                                 : buildIvfText('nss_kcl', {
                                     nssMl: nssMl || '1000',
                                     kclMeq,
@@ -3403,6 +3436,17 @@ export function PreAnestheticForm({
                         className={radioBtn(activePreset === 'nss_kcl')}
                       >
                         {activePreset === 'nss_kcl' ? '●' : '○'} NSS + KCl
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updatePremed({
+                            onIvf: withMgso4Flag(rawIvf, !hasMgso4),
+                          })
+                        }
+                        className={radioBtn(hasMgso4)}
+                      >
+                        {hasMgso4 ? '☑' : '☐'} {MGSO4_TEXT}
                       </button>
                     </div>
 
@@ -5352,6 +5396,18 @@ export function PreAnestheticForm({
                     type="text"
                     value={lab.prepPrc}
                     onChange={(e) => updateBloodPrepUnit('prepPrc', e.target.value)}
+                    className={`${inputBase} w-12 text-center font-mono tabular-nums text-xs`}
+                  />
+                  <span className="text-xs text-slate-500">u</span>
+                </label>
+                <label className="inline-flex items-center gap-1" title="Leukocyte-Poor Packed Red Cells (LPRC)">
+                  <span className="text-xs text-slate-600">LPRC</span>
+                  <input
+                    type="text"
+                    aria-label="LPRC (units)"
+                    value={lab.prepLprc || ''}
+                    onChange={(e) => updateBloodPrepUnit('prepLprc', e.target.value)}
+                    maxLength={20}
                     className={`${inputBase} w-12 text-center font-mono tabular-nums text-xs`}
                   />
                   <span className="text-xs text-slate-500">u</span>

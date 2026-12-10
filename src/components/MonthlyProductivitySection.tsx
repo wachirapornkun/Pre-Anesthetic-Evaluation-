@@ -11,9 +11,18 @@ import {
   isPreOpVisited,
   PreAnestheticEvaluation,
 } from '../types/evaluation';
+import {
+  getThaiOfficialMonthWorkdays,
+  ThaiPublicHolidayEntry,
+} from '../utils/thaiPublicHolidays';
 
 export type ProductivityFormulaMode = 'nursing_division_asa' | 'actual_or_time';
-export type ProductivityWorkdayMode = 'calendar_weekdays' | 'active_or_days' | 'fixed';
+export type ProductivityWorkdayMode =
+  | 'thai_official_holidays'
+  | 'calendar_weekdays'
+  | 'active_or_days'
+  | 'fixed';
+export type ProductivityPartTimeUnit = 'hours' | 'shifts' | 'staff';
 export type ProductivityWorkloadMode = 'anesthesia_plus_visits' | 'anesthesia_only';
 
 export interface NursingDivisionAsaWeights {
@@ -36,14 +45,16 @@ export const DEFAULT_NURSING_DIVISION_ASA_WEIGHTS: NursingDivisionAsaWeights = {
 
 export interface MonthlyProductivityConfig {
   formulaMode: ProductivityFormulaMode;
-  defaultStaffCount: number;
-  /** Per-month nurse count overrides keyed by monthKey (e.g. '2026-04': 9) */
-  monthlyStaffCounts: Record<string, number>;
+  /** Full-time nurse anesthetists (fixed default = 7, optional override per month if needed) */
+  fullTimeStaffCount: number;
+  monthlyFullTimeCounts: Record<string, number>;
+  /** Flexible Part-time values per month (unfixed / empty by default) */
+  partTimeUnit: ProductivityPartTimeUnit;
+  monthlyPartTimeValues: Record<string, number>;
   /** Standard working hours per shift (Division of Nursing default = 7 hrs) */
   hoursPerDay: number;
   workdayMode: ProductivityWorkdayMode;
   fixedWorkdays: number;
-  /** Optional per-month working-day overrides (e.g. adjusting for Thai public holidays) */
   monthlyWorkdays: Record<string, number>;
   asaWeights: NursingDivisionAsaWeights;
   // Parameters for actual_or_time comparison mode
@@ -56,10 +67,12 @@ export interface MonthlyProductivityConfig {
 
 export const DEFAULT_PRODUCTIVITY_CONFIG: MonthlyProductivityConfig = {
   formulaMode: 'nursing_division_asa',
-  defaultStaffCount: 10,
-  monthlyStaffCounts: {},
+  fullTimeStaffCount: 7,
+  monthlyFullTimeCounts: {},
+  partTimeUnit: 'hours',
+  monthlyPartTimeValues: {},
   hoursPerDay: 7,
-  workdayMode: 'calendar_weekdays',
+  workdayMode: 'thai_official_holidays',
   fixedWorkdays: 22,
   monthlyWorkdays: {},
   asaWeights: { ...DEFAULT_NURSING_DIVISION_ASA_WEIGHTS },
@@ -70,8 +83,7 @@ export const DEFAULT_PRODUCTIVITY_CONFIG: MonthlyProductivityConfig = {
   fallbackAnesthesiaMinutes: 75,
 };
 
-const STORAGE_KEY_V2 = 'bph_dashboard_productivity_cfg_v2';
-const STORAGE_KEY_V1 = 'bph_dashboard_productivity_cfg_v1';
+const STORAGE_KEY_V3 = 'bph_dashboard_productivity_cfg_v3';
 
 function clampInt(value: unknown, min: number, max: number, fallback: number): number {
   const n = Number(value);
@@ -89,13 +101,14 @@ function sanitizeNumberRecord(
   raw: unknown,
   min: number,
   max: number,
+  allowDecimal = false,
 ): Record<string, number> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
   const out: Record<string, number> = {};
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
     const n = Number(v);
     if (k && Number.isFinite(n) && n >= min && n <= max) {
-      out[k] = Math.round(n);
+      out[k] = allowDecimal ? Math.round(n * 100) / 100 : Math.round(n);
     }
   }
   return out;
@@ -103,21 +116,33 @@ function sanitizeNumberRecord(
 
 export function loadProductivityConfig(): MonthlyProductivityConfig {
   try {
-    const rawV2 = localStorage.getItem(STORAGE_KEY_V2);
-    if (rawV2) {
-      const parsed = JSON.parse(rawV2) as Partial<MonthlyProductivityConfig>;
+    const rawV3 = localStorage.getItem(STORAGE_KEY_V3);
+    if (rawV3) {
+      const parsed = JSON.parse(rawV3) as Partial<MonthlyProductivityConfig>;
       if (parsed && typeof parsed === 'object') {
         const w = parsed.asaWeights;
         return {
           formulaMode:
             parsed.formulaMode === 'actual_or_time' ? 'actual_or_time' : 'nursing_division_asa',
-          defaultStaffCount: clampInt(
-            parsed.defaultStaffCount,
-            1,
+          fullTimeStaffCount: clampInt(
+            parsed.fullTimeStaffCount,
+            0,
             200,
-            DEFAULT_PRODUCTIVITY_CONFIG.defaultStaffCount,
+            DEFAULT_PRODUCTIVITY_CONFIG.fullTimeStaffCount,
           ),
-          monthlyStaffCounts: sanitizeNumberRecord(parsed.monthlyStaffCounts, 1, 200),
+          monthlyFullTimeCounts: sanitizeNumberRecord(parsed.monthlyFullTimeCounts, 0, 200),
+          partTimeUnit:
+            parsed.partTimeUnit === 'shifts' ||
+            parsed.partTimeUnit === 'staff' ||
+            parsed.partTimeUnit === 'hours'
+              ? parsed.partTimeUnit
+              : DEFAULT_PRODUCTIVITY_CONFIG.partTimeUnit,
+          monthlyPartTimeValues: sanitizeNumberRecord(
+            parsed.monthlyPartTimeValues,
+            0,
+            5000,
+            true,
+          ),
           hoursPerDay: clampFloat(
             parsed.hoursPerDay,
             1,
@@ -125,9 +150,10 @@ export function loadProductivityConfig(): MonthlyProductivityConfig {
             DEFAULT_PRODUCTIVITY_CONFIG.hoursPerDay,
           ),
           workdayMode:
+            parsed.workdayMode === 'calendar_weekdays' ||
             parsed.workdayMode === 'active_or_days' ||
             parsed.workdayMode === 'fixed' ||
-            parsed.workdayMode === 'calendar_weekdays'
+            parsed.workdayMode === 'thai_official_holidays'
               ? parsed.workdayMode
               : DEFAULT_PRODUCTIVITY_CONFIG.workdayMode,
           fixedWorkdays: clampInt(
@@ -179,35 +205,6 @@ export function loadProductivityConfig(): MonthlyProductivityConfig {
         };
       }
     }
-
-    // Migrate basic fields from v1 if present, defaulting formula to Nursing Division
-    const rawV1 = localStorage.getItem(STORAGE_KEY_V1);
-    if (rawV1) {
-      const v1 = JSON.parse(rawV1) as { staffCount?: unknown; hoursPerDay?: unknown; fixedWorkdays?: unknown };
-      if (v1 && typeof v1 === 'object') {
-        return {
-          ...DEFAULT_PRODUCTIVITY_CONFIG,
-          defaultStaffCount: clampInt(
-            v1.staffCount,
-            1,
-            200,
-            DEFAULT_PRODUCTIVITY_CONFIG.defaultStaffCount,
-          ),
-          hoursPerDay: clampFloat(
-            v1.hoursPerDay,
-            1,
-            24,
-            DEFAULT_PRODUCTIVITY_CONFIG.hoursPerDay,
-          ),
-          fixedWorkdays: clampInt(
-            v1.fixedWorkdays,
-            1,
-            31,
-            DEFAULT_PRODUCTIVITY_CONFIG.fixedWorkdays,
-          ),
-        };
-      }
-    }
   } catch {
     // ignore storage errors
   }
@@ -215,20 +212,8 @@ export function loadProductivityConfig(): MonthlyProductivityConfig {
 }
 
 export function countWeekdaysInMonth(monthKey: string): number | null {
-  const m = /^(\d{4})-(\d{2})$/.exec(monthKey);
-  if (!m) return null;
-  const yearCe = Number(m[1]);
-  const monthIdx = Number(m[2]) - 1;
-  if (!Number.isFinite(yearCe) || monthIdx < 0 || monthIdx > 11) return null;
-  const daysInMonth = new Date(yearCe, monthIdx + 1, 0).getDate();
-  let weekdays = 0;
-  for (let d = 1; d <= daysInMonth; d += 1) {
-    const dow = new Date(yearCe, monthIdx, d).getDay();
-    if (dow !== 0 && dow !== 6) {
-      weekdays += 1;
-    }
-  }
-  return weekdays;
+  const info = getThaiOfficialMonthWorkdays(monthKey);
+  return info ? info.weekdaysCount : null;
 }
 
 /** Division of Nursing benchmark: <90% Over-staffed, 90-110% Appropriate, >110% Under-staffed */
@@ -266,14 +251,19 @@ export interface MonthlyProductivityRow {
   visitCareMinutes: number;
   actualOrWorkloadHours: number;
   requiredHours: number;
-  staffCount: number;
-  hasCustomStaffCount: boolean;
+  fullTimeStaffCount: number;
+  hasCustomFullTime: boolean;
+  partTimeRawValue: number | null;
+  partTimeHours: number;
   workingDaysInMonth: number;
+  weekdaysInMonth: number | null;
+  weekdayHolidays: ThaiPublicHolidayEntry[];
   hasCustomWorkdays: boolean;
+  fullTimeProvidedHours: number;
   providedStaffHours: number;
   productivityPct: number;
-  casesPerStaff: number;
-  hoursPerStaff: number;
+  casesPerFullTime: number;
+  hoursPerFullTimeEquivalent: number;
   bandStatus: ProductivityBandStatus;
 }
 
@@ -401,32 +391,57 @@ export function computeMonthlyProductivityRows(
         ? nursingDivisionRequiredHours
         : actualOrWorkloadHours;
 
-    // Per-month nurse count (supports different nurse counts per month)
-    const customStaff = config.monthlyStaffCounts[monthKey];
-    const hasCustomStaffCount =
-      typeof customStaff === 'number' && Number.isFinite(customStaff) && customStaff >= 1;
-    const staffCount = hasCustomStaffCount
-      ? Math.round(customStaff)
-      : Math.max(1, config.defaultStaffCount);
-
-    // Per-month working days
+    // Official Thai workdays (Mon-Fri minus Thai Government Holidays)
+    const holidayInfo = getThaiOfficialMonthWorkdays(monthKey);
     const customWorkdays = config.monthlyWorkdays[monthKey];
     const hasCustomWorkdays =
       typeof customWorkdays === 'number' && Number.isFinite(customWorkdays) && customWorkdays >= 1;
+
     let baseWorkdays = config.fixedWorkdays;
-    if (config.workdayMode === 'calendar_weekdays') {
-      baseWorkdays = countWeekdaysInMonth(monthKey) ?? config.fixedWorkdays;
+    if (config.workdayMode === 'thai_official_holidays') {
+      baseWorkdays = holidayInfo ? holidayInfo.officialWorkdays : config.fixedWorkdays;
+    } else if (config.workdayMode === 'calendar_weekdays') {
+      baseWorkdays = holidayInfo ? holidayInfo.weekdaysCount : config.fixedWorkdays;
     } else if (config.workdayMode === 'active_or_days') {
       baseWorkdays = Math.max(1, activeDays);
     }
     const workingDaysInMonth = hasCustomWorkdays ? Math.round(customWorkdays) : baseWorkdays;
 
-    // Provided Staff Hours = Nurse Count (month) * Working Days (month) * Shift Hours (e.g. 7 hrs)
-    const providedStaffHours = staffCount * workingDaysInMonth * hoursPerDay;
+    // Full-time nurse count (default 7)
+    const customFt = config.monthlyFullTimeCounts[monthKey];
+    const hasCustomFullTime =
+      typeof customFt === 'number' && Number.isFinite(customFt) && customFt >= 0;
+    const fullTimeStaffCount = hasCustomFullTime
+      ? Math.round(customFt)
+      : Math.max(0, config.fullTimeStaffCount);
+
+    // Part-time contribution (unfixed / optional per month)
+    const rawPt = config.monthlyPartTimeValues[monthKey];
+    const partTimeRawValue =
+      typeof rawPt === 'number' && Number.isFinite(rawPt) && rawPt > 0 ? rawPt : null;
+    let partTimeHours = 0;
+    if (partTimeRawValue !== null) {
+      if (config.partTimeUnit === 'hours') {
+        partTimeHours = partTimeRawValue;
+      } else if (config.partTimeUnit === 'shifts') {
+        partTimeHours = partTimeRawValue * hoursPerDay;
+      } else {
+        partTimeHours = partTimeRawValue * workingDaysInMonth * hoursPerDay;
+      }
+    }
+
+    const fullTimeProvidedHours = fullTimeStaffCount * workingDaysInMonth * hoursPerDay;
+    const providedStaffHours = fullTimeProvidedHours + partTimeHours;
+
     const productivityPct =
       providedStaffHours > 0
         ? Math.round((requiredHours / providedStaffHours) * 1000) / 10
         : 0;
+
+    const fteCount =
+      workingDaysInMonth * hoursPerDay > 0
+        ? providedStaffHours / (workingDaysInMonth * hoursPerDay)
+        : fullTimeStaffCount;
 
     return {
       monthKey,
@@ -454,14 +469,21 @@ export function computeMonthlyProductivityRows(
       visitCareMinutes,
       actualOrWorkloadHours,
       requiredHours,
-      staffCount,
-      hasCustomStaffCount,
+      fullTimeStaffCount,
+      hasCustomFullTime,
+      partTimeRawValue,
+      partTimeHours,
       workingDaysInMonth,
+      weekdaysInMonth: holidayInfo ? holidayInfo.weekdaysCount : null,
+      weekdayHolidays: holidayInfo ? holidayInfo.weekdayHolidays : [],
       hasCustomWorkdays,
+      fullTimeProvidedHours,
       providedStaffHours,
       productivityPct,
-      casesPerStaff: Math.round((acc.totalCases / staffCount) * 10) / 10,
-      hoursPerStaff: Math.round((requiredHours / staffCount) * 10) / 10,
+      casesPerFullTime:
+        fullTimeStaffCount > 0 ? Math.round((acc.totalCases / fullTimeStaffCount) * 10) / 10 : 0,
+      hoursPerFullTimeEquivalent:
+        fteCount > 0 ? Math.round((requiredHours / fteCount) * 10) / 10 : 0,
       bandStatus: classifyProductivityBand(productivityPct),
     };
   });
@@ -532,7 +554,8 @@ export function MonthlyProductivitySection({
   const [selectedYear, setSelectedYear] = useState<string>('ALL');
   const [hoveredMonth, setHoveredMonth] = useState<string | null>(null);
   const [internalCollapsed, setInternalCollapsed] = useState<boolean>(false);
-  const [staffDrafts, setStaffDrafts] = useState<Record<string, string>>({});
+  const [fullTimeDrafts, setFullTimeDrafts] = useState<Record<string, string>>({});
+  const [partTimeDrafts, setPartTimeDrafts] = useState<Record<string, string>>({});
   const [workdayDrafts, setWorkdayDrafts] = useState<Record<string, string>>({});
 
   const effectiveCollapsed = isCollapsed ?? internalCollapsed;
@@ -546,7 +569,7 @@ export function MonthlyProductivitySection({
 
   const persistConfig = (next: MonthlyProductivityConfig) => {
     try {
-      localStorage.setItem(STORAGE_KEY_V2, JSON.stringify(next));
+      localStorage.setItem(STORAGE_KEY_V3, JSON.stringify(next));
     } catch {
       // ignore storage quota errors
     }
@@ -560,45 +583,43 @@ export function MonthlyProductivitySection({
     });
   };
 
-  const handleStaffInputChange = (monthKey: string, value: string) => {
-    setStaffDrafts((prev) => ({ ...prev, [monthKey]: value }));
+  const handlePartTimeChange = (monthKey: string, value: string) => {
+    setPartTimeDrafts((prev) => ({ ...prev, [monthKey]: value }));
     const trimmed = value.trim();
-    if (!trimmed) return;
-    const parsed = Number(trimmed);
-    if (Number.isFinite(parsed) && parsed >= 1) {
+    if (!trimmed) {
       setConfig((prev) => {
-        const next = {
-          ...prev,
-          monthlyStaffCounts: {
-            ...prev.monthlyStaffCounts,
-            [monthKey]: clampInt(parsed, 1, 200, prev.defaultStaffCount),
-          },
-        };
+        if (!(monthKey in prev.monthlyPartTimeValues)) return prev;
+        const nextMap = { ...prev.monthlyPartTimeValues };
+        delete nextMap[monthKey];
+        const next = { ...prev, monthlyPartTimeValues: nextMap };
+        persistConfig(next);
+        return next;
+      });
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      setConfig((prev) => {
+        const nextMap = { ...prev.monthlyPartTimeValues };
+        if (parsed === 0) {
+          delete nextMap[monthKey];
+        } else {
+          nextMap[monthKey] = clampFloat(parsed, 0, 5000, 0);
+        }
+        const next = { ...prev, monthlyPartTimeValues: nextMap };
         persistConfig(next);
         return next;
       });
     }
   };
 
-  const handleStaffInputBlur = (monthKey: string) => {
-    const raw = staffDrafts[monthKey];
-    setStaffDrafts((prev) => {
+  const handlePartTimeBlur = (monthKey: string) => {
+    setPartTimeDrafts((prev) => {
       if (!(monthKey in prev)) return prev;
       const next = { ...prev };
       delete next[monthKey];
       return next;
     });
-    if (raw === undefined) return;
-    const trimmed = raw.trim();
-    if (!trimmed) {
-      setConfig((prev) => {
-        const nextMap = { ...prev.monthlyStaffCounts };
-        delete nextMap[monthKey];
-        const next = { ...prev, monthlyStaffCounts: nextMap };
-        persistConfig(next);
-        return next;
-      });
-    }
   };
 
   const handleWorkdayInputChange = (monthKey: string, value: string) => {
@@ -642,9 +663,55 @@ export function MonthlyProductivitySection({
     }
   };
 
-  const applyDefaultStaffToAllMonths = () => {
-    setStaffDrafts({});
-    updateConfig({ monthlyStaffCounts: {} });
+  const handleFullTimeInputChange = (monthKey: string, value: string) => {
+    setFullTimeDrafts((prev) => ({ ...prev, [monthKey]: value }));
+    const trimmed = value.trim();
+    if (!trimmed) return;
+    const parsed = Number(trimmed);
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      setConfig((prev) => {
+        const next = {
+          ...prev,
+          monthlyFullTimeCounts: {
+            ...prev.monthlyFullTimeCounts,
+            [monthKey]: clampInt(parsed, 0, 200, prev.fullTimeStaffCount),
+          },
+        };
+        persistConfig(next);
+        return next;
+      });
+    }
+  };
+
+  const handleFullTimeInputBlur = (monthKey: string) => {
+    const raw = fullTimeDrafts[monthKey];
+    setFullTimeDrafts((prev) => {
+      if (!(monthKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[monthKey];
+      return next;
+    });
+    if (raw === undefined) return;
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      setConfig((prev) => {
+        const nextMap = { ...prev.monthlyFullTimeCounts };
+        delete nextMap[monthKey];
+        const next = { ...prev, monthlyFullTimeCounts: nextMap };
+        persistConfig(next);
+        return next;
+      });
+    }
+  };
+
+  const clearCustomFullTime = () => {
+    setFullTimeDrafts({});
+    updateConfig({ monthlyFullTimeCounts: {} });
+  };
+
+  const clearPartTimeValues = () => {
+    setPartTimeDrafts({});
+    updateConfig({ monthlyPartTimeValues: {} });
   };
 
   const clearCustomWorkdays = () => {
@@ -653,11 +720,13 @@ export function MonthlyProductivitySection({
   };
 
   const resetConfig = () => {
-    setStaffDrafts({});
+    setFullTimeDrafts({});
+    setPartTimeDrafts({});
     setWorkdayDrafts({});
     const fresh: MonthlyProductivityConfig = {
       ...DEFAULT_PRODUCTIVITY_CONFIG,
-      monthlyStaffCounts: {},
+      monthlyFullTimeCounts: {},
+      monthlyPartTimeValues: {},
       monthlyWorkdays: {},
       asaWeights: { ...DEFAULT_NURSING_DIVISION_ASA_WEIGHTS },
     };
@@ -702,13 +771,16 @@ export function MonthlyProductivitySection({
     let totalEmergency = 0;
     let totalTimedCases = 0;
     let totalRequiredHours = 0;
+    let totalFullTimeHours = 0;
+    let totalPartTimeHours = 0;
     let totalProvidedHours = 0;
     let totalEffectiveAnesMin = 0;
     let totalVisitMin = 0;
-    let totalActiveDays = 0;
-    let totalStaffMonths = 0;
-    let minStaff = Infinity;
-    let maxStaff = 0;
+    let totalWorkdays = 0;
+    let totalHolidaysDeducted = 0;
+    let totalFullTimeStaffMonths = 0;
+    let minFullTime = Infinity;
+    let maxFullTime = -1;
 
     headlineRows.forEach((r) => {
       totalCases += r.totalCases;
@@ -716,13 +788,16 @@ export function MonthlyProductivitySection({
       totalEmergency += r.emergencyCases;
       totalTimedCases += r.timedCases;
       totalRequiredHours += r.requiredHours;
+      totalFullTimeHours += r.fullTimeProvidedHours;
+      totalPartTimeHours += r.partTimeHours;
       totalProvidedHours += r.providedStaffHours;
       totalEffectiveAnesMin += r.effectiveAnesthesiaMinutes;
       totalVisitMin += r.visitCareMinutes;
-      totalActiveDays += r.activeDays;
-      totalStaffMonths += r.staffCount;
-      if (r.staffCount < minStaff) minStaff = r.staffCount;
-      if (r.staffCount > maxStaff) maxStaff = r.staffCount;
+      totalWorkdays += r.workingDaysInMonth;
+      totalHolidaysDeducted += r.weekdayHolidays.length;
+      totalFullTimeStaffMonths += r.fullTimeStaffCount;
+      if (r.fullTimeStaffCount < minFullTime) minFullTime = r.fullTimeStaffCount;
+      if (r.fullTimeStaffCount > maxFullTime) maxFullTime = r.fullTimeStaffCount;
     });
 
     const monthCount = headlineRows.length;
@@ -730,15 +805,12 @@ export function MonthlyProductivitySection({
       totalProvidedHours > 0
         ? Math.round((totalRequiredHours / totalProvidedHours) * 1000) / 10
         : 0;
-    const avgStaffPerMonth =
-      monthCount > 0 ? Math.round((totalStaffMonths / monthCount) * 10) / 10 : config.defaultStaffCount;
-    const avgCasesPerMonth = monthCount > 0 ? Math.round((totalCases / monthCount) * 10) / 10 : 0;
-    const avgHoursPerStaffPerMonth =
-      totalStaffMonths > 0 ? Math.round((totalRequiredHours / totalStaffMonths) * 10) / 10 : 0;
-    const avgCasesPerStaffPerMonth =
-      totalStaffMonths > 0 ? Math.round((totalCases / totalStaffMonths) * 10) / 10 : 0;
-    const timedCoveragePct =
-      totalCases > 0 ? Math.round((totalTimedCases / totalCases) * 1000) / 10 : 0;
+    const avgWorkdaysPerMonth =
+      monthCount > 0 ? Math.round((totalWorkdays / monthCount) * 10) / 10 : 0;
+    const avgFullTimePerMonth =
+      monthCount > 0
+        ? Math.round((totalFullTimeStaffMonths / monthCount) * 10) / 10
+        : config.fullTimeStaffCount;
 
     let peakRow: MonthlyProductivityRow | null = null;
     for (const r of datedRows) {
@@ -753,23 +825,23 @@ export function MonthlyProductivitySection({
       totalElective,
       totalEmergency,
       totalTimedCases,
-      timedCoveragePct,
       totalRequiredHours,
+      totalFullTimeHours,
+      totalPartTimeHours,
       totalProvidedHours,
       totalEffectiveAnesMin,
       totalVisitMin,
-      totalActiveDays,
+      totalWorkdays,
+      totalHolidaysDeducted,
+      avgWorkdaysPerMonth,
+      avgFullTimePerMonth,
+      minFullTime: Number.isFinite(minFullTime) ? minFullTime : config.fullTimeStaffCount,
+      maxFullTime: maxFullTime >= 0 ? maxFullTime : config.fullTimeStaffCount,
       avgProductivityPct,
-      avgStaffPerMonth,
-      minStaff: Number.isFinite(minStaff) ? minStaff : config.defaultStaffCount,
-      maxStaff: maxStaff > 0 ? maxStaff : config.defaultStaffCount,
-      avgCasesPerMonth,
-      avgHoursPerStaffPerMonth,
-      avgCasesPerStaffPerMonth,
       bandStatus: classifyProductivityBand(avgProductivityPct),
       peakRow,
     };
-  }, [headlineRows, datedRows, config.defaultStaffCount]);
+  }, [headlineRows, datedRows, config.fullTimeStaffCount]);
 
   // Descending order for table (latest month first)
   const tableRows = useMemo(() => {
@@ -805,21 +877,25 @@ export function MonthlyProductivitySection({
   const padLeft = 44;
   const plotH = chartHeight - padTop - padBottom;
   const baseY = padTop + plotH;
-  const slotW = Math.max(48, Math.min(84, Math.floor(720 / Math.max(1, datedRows.length))));
+  const slotW = Math.max(52, Math.min(86, Math.floor(720 / Math.max(1, datedRows.length))));
   const chartWidth = Math.max(560, padLeft + padRight + datedRows.length * slotW);
   const yFor = (pct: number) => padTop + plotH * (1 - Math.max(0, pct) / yMax);
 
   const workdayLabel =
-    config.workdayMode === 'calendar_weekdays'
-      ? 'วันราชการ จ.–ศ.'
-      : config.workdayMode === 'active_or_days'
-        ? 'วันที่มีผ่าตัดจริง'
-        : `กำหนดคงที่ ${config.fixedWorkdays} วัน/เดือน`;
+    config.workdayMode === 'thai_official_holidays'
+      ? 'หักวันหยุดราชการไทย'
+      : config.workdayMode === 'calendar_weekdays'
+        ? 'เฉพาะ จ.–ศ. (ไม่หักวันหยุดราชการ)'
+        : config.workdayMode === 'active_or_days'
+          ? 'วันที่มีผ่าตัดจริง'
+          : `กำหนดคงที่ ${config.fixedWorkdays} วัน/เดือน`;
 
-  const staffRangeLabel =
-    totals.minStaff === totals.maxStaff
-      ? `${totals.minStaff} คน`
-      : `${totals.minStaff}–${totals.maxStaff} คน (เฉลี่ย ${totals.avgStaffPerMonth} คน)`;
+  const partTimeUnitLabel =
+    config.partTimeUnit === 'hours'
+      ? 'ชม.'
+      : config.partTimeUnit === 'shifts'
+        ? 'เวร'
+        : 'คน';
 
   const scopeSummaryLabel =
     activeMonth !== 'ALL'
@@ -828,9 +904,15 @@ export function MonthlyProductivitySection({
         ? `ปี พ.ศ. ${Number(selectedYear) + 543}`
         : `${totals.monthCount} เดือน`;
 
+  const fullTimeRangeLabel =
+    totals.minFullTime === totals.maxFullTime
+      ? `${totals.minFullTime} คน`
+      : `${totals.minFullTime}–${totals.maxFullTime} คน`;
+
   const headlineBand = getBandMeta(totals.bandStatus);
-  const customStaffCountEntries = Object.keys(config.monthlyStaffCounts).length;
+  const customFullTimeEntries = Object.keys(config.monthlyFullTimeCounts).length;
   const customWorkdayEntries = Object.keys(config.monthlyWorkdays).length;
+  const customPartTimeEntries = Object.keys(config.monthlyPartTimeValues).length;
 
   return (
     <div className="bg-white border border-pborder rounded-xl p-5 space-y-4">
@@ -852,21 +934,23 @@ export function MonthlyProductivitySection({
               {effectiveCollapsed ? (
                 <span className="font-mono tabular-nums text-slate-600">
                   <span className="font-sans">{scopeSummaryLabel}:</span>{' '}
-                  Productivity รวม{' '}
+                  Productivity{' '}
                   <strong className={headlineBand.textClass}>
                     {totals.avgProductivityPct.toFixed(1)}%
                   </strong>{' '}
-                  · ชม.ต้องการ {formatHoursDecimal(totals.totalRequiredHours)} / ชม.จริง{' '}
-                  {formatHoursDecimal(totals.totalProvidedHours)} ชม. · {totals.totalCases} ราย ·
-                  พยาบาล {staffRangeLabel}
+                  · ต้องการ {formatHoursDecimal(totals.totalRequiredHours)} / ทำงานจริง{' '}
+                  {formatHoursDecimal(totals.totalProvidedHours)} ชม. · Full-time{' '}
+                  {fullTimeRangeLabel}
+                  {totals.totalPartTimeHours > 0
+                    ? ` + Part-time ${formatHoursDecimal(totals.totalPartTimeHours)} ชม.`
+                    : ''}{' '}
+                  · {totals.totalCases} ราย
                 </span>
               ) : (
                 <span className="font-mono tabular-nums">
                   <span className="font-sans">
-                    {config.formulaMode === 'nursing_division_asa'
-                      ? 'สูตรกองการพยาบาล: (ชม.การพยาบาลที่ผู้ป่วยต้องการตาม ASA ÷ ชม.ทำงานจริงของพยาบาลรายเดือน) × 100'
-                      : 'เทียบเวลาจริง OR: (ชม.ให้ยาระงับฯ จริงในห้อง OR ÷ ชม.ทำงานจริงของพยาบาลรายเดือน) × 100'}{' '}
-                    · เวรละ {config.hoursPerDay} ชม. · {workdayLabel} · พยาบาล {staffRangeLabel}
+                    Full-time {fullTimeRangeLabel} + Part-time รายเดือน (ไม่ fix ค่า) ·
+                    เวรละ {config.hoursPerDay} ชม. · วันทำการ{workdayLabel}
                   </span>
                 </span>
               )}
@@ -938,16 +1022,26 @@ export function MonthlyProductivitySection({
             <div className="no-print border border-pborder rounded-lg bg-slate-50/70 p-3.5 space-y-3 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="font-semibold text-[#243040]">
-                  ตั้งค่าสูตรกองการพยาบาลและอัตรากำลัง (ปรับจำนวนพยาบาล/วันทำการรายเดือนในตารางด้านล่างได้ทันที)
+                  ตั้งค่าสูตรกองการพยาบาลและอัตรากำลัง (พยาบาล Full-time {config.fullTimeStaffCount}{' '}
+                  คน · Part-time กรอกแยกตามจริงรายเดือน)
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {customStaffCountEntries > 0 && (
+                  {customFullTimeEntries > 0 && (
                     <button
                       type="button"
-                      onClick={applyDefaultStaffToAllMonths}
+                      onClick={clearCustomFullTime}
                       className="px-2 py-1 rounded border border-pborder bg-white text-slate-600 hover:bg-slate-50 text-[11px] font-medium whitespace-nowrap shrink-0"
                     >
-                      ใช้จำนวนตั้งต้นทุกเดือน
+                      ใช้ Full-time {config.fullTimeStaffCount} คนทุกเดือน
+                    </button>
+                  )}
+                  {customPartTimeEntries > 0 && (
+                    <button
+                      type="button"
+                      onClick={clearPartTimeValues}
+                      className="px-2 py-1 rounded border border-pborder bg-white text-slate-600 hover:bg-slate-50 text-[11px] font-medium whitespace-nowrap shrink-0"
+                    >
+                      ล้างค่า Part-time ทั้งหมด
                     </button>
                   )}
                   {customWorkdayEntries > 0 && (
@@ -956,7 +1050,7 @@ export function MonthlyProductivitySection({
                       onClick={clearCustomWorkdays}
                       className="px-2 py-1 rounded border border-pborder bg-white text-slate-600 hover:bg-slate-50 text-[11px] font-medium whitespace-nowrap shrink-0"
                     >
-                      ล้างวันทำการที่แก้เอง
+                      คืนค่าวันทำการราชการ
                     </button>
                   )}
                   <button
@@ -965,7 +1059,7 @@ export function MonthlyProductivitySection({
                     className="inline-flex items-center gap-1 px-2 py-1 rounded border border-pborder bg-white text-slate-600 hover:bg-slate-50 text-[11px] font-medium whitespace-nowrap shrink-0"
                   >
                     <RotateCcw className="w-3 h-3" />
-                    คืนค่ามาตรฐานกองการพยาบาล
+                    คืนค่าเริ่มต้น
                   </button>
                 </div>
               </div>
@@ -995,20 +1089,20 @@ export function MonthlyProductivitySection({
 
                 <label className="space-y-1">
                   <span className="block text-[11px] font-medium text-slate-600">
-                    จำนวนพยาบาลวิสัญญีตั้งต้น (คน/เดือน)
+                    พยาบาล Full-time ประจำ (คน)
                   </span>
                   <input
                     type="number"
-                    min={1}
+                    min={0}
                     max={200}
-                    value={config.defaultStaffCount}
+                    value={config.fullTimeStaffCount}
                     onChange={(e) =>
                       updateConfig({
-                        defaultStaffCount: clampInt(
+                        fullTimeStaffCount: clampInt(
                           e.target.value,
-                          1,
+                          0,
                           200,
-                          config.defaultStaffCount,
+                          config.fullTimeStaffCount,
                         ),
                       })
                     }
@@ -1054,7 +1148,7 @@ export function MonthlyProductivitySection({
 
                 <label className="space-y-1">
                   <span className="block text-[11px] font-medium text-slate-600">
-                    ฐานวันทำการตั้งต้นของแต่ละเดือน
+                    ฐานวันทำการของแต่ละเดือน
                   </span>
                   <select
                     value={config.workdayMode}
@@ -1065,7 +1159,10 @@ export function MonthlyProductivitySection({
                     }
                     className="w-full bg-white border border-pborder rounded-lg px-2.5 py-1.5 text-[#243040] focus:outline-none focus:border-pblue-400"
                   >
-                    <option value="calendar_weekdays">วันทำการ จ.–ศ. ตามปฏิทินจริง</option>
+                    <option value="thai_official_holidays">
+                      ตามวันทำการราชการไทย (หักวันหยุดราชการ)
+                    </option>
+                    <option value="calendar_weekdays">เฉพาะ จ.–ศ. (ไม่หักวันหยุดนักขัตฤกษ์)</option>
                     <option value="active_or_days">เฉพาะวันที่มีผ่าตัดจริงในเดือน</option>
                     <option value="fixed">กำหนดจำนวนวันคงที่ ({config.fixedWorkdays} วัน)</option>
                   </select>
@@ -1272,31 +1369,43 @@ export function MonthlyProductivitySection({
 
                 <div className="rounded-lg border border-pborder bg-slate-50/55 px-3.5 py-2.5">
                   <div className="text-[11px] font-medium text-slate-600">
-                    อัตรากำลังพยาบาลรายเดือน
+                    อัตรากำลัง (Full-time + Part-time)
                   </div>
                   <div className="mt-1 flex items-baseline gap-1.5 font-mono tabular-nums">
-                    <span className="text-xl font-bold text-pblue-800">{staffRangeLabel}</span>
+                    <span className="text-xl font-bold text-pblue-800">
+                      {fullTimeRangeLabel}
+                    </span>
+                    <span className="text-xs text-slate-500">
+                      {totals.totalPartTimeHours > 0
+                        ? `+ PT ${formatHoursDecimal(totals.totalPartTimeHours)} ชม.`
+                        : '+ Part-time ตามจริง'}
+                    </span>
                   </div>
                   <div className="mt-0.5 text-[11px] text-slate-500 font-mono tabular-nums">
-                    เฉลี่ย {totals.avgHoursPerStaffPerMonth.toFixed(1)} ชม./คน/เดือน ·{' '}
-                    {totals.avgCasesPerStaffPerMonth.toFixed(1)} ราย/คน/เดือน
+                    FT {formatHoursDecimal(totals.totalFullTimeHours)} ชม.
+                    {totals.totalPartTimeHours > 0
+                      ? ` · PT ${formatHoursDecimal(totals.totalPartTimeHours)} ชม.`
+                      : ' · ยังไม่ได้กรอก Part-time'}
                   </div>
                 </div>
 
                 <div className="rounded-lg border border-pborder bg-slate-50/55 px-3.5 py-2.5">
                   <div className="text-[11px] font-medium text-slate-600">
-                    ยอดผู้ป่วยและเดือนสูงสุด
+                    วันทำการราชการ &amp; ยอดผู้ป่วย
                   </div>
                   <div className="mt-1 flex items-baseline gap-1.5 font-mono tabular-nums">
-                    <span className="text-xl font-bold text-[#243040]">{totals.totalCases}</span>
+                    <span className="text-xl font-bold text-[#243040]">
+                      {totals.avgWorkdaysPerMonth}
+                    </span>
                     <span className="text-xs text-slate-500">
-                      ราย (Elective {totals.totalElective} · E {totals.totalEmergency})
+                      วัน/เดือน · {totals.totalCases} ราย
                     </span>
                   </div>
                   <div className="mt-0.5 text-[11px] text-slate-500 font-mono tabular-nums">
+                    หักวันหยุดราชการ {totals.totalHolidaysDeducted} วัน
                     {totals.peakRow
-                      ? `สูงสุด: ${totals.peakRow.shortLabel} (${totals.peakRow.productivityPct.toFixed(1)}%)`
-                      : 'คลิกแท่งกราฟเพื่อกรองเดือน'}
+                      ? ` · สูงสุด ${totals.peakRow.shortLabel} (${totals.peakRow.productivityPct.toFixed(1)}%)`
+                      : ''}
                   </div>
                 </div>
               </div>
@@ -1321,7 +1430,10 @@ export function MonthlyProductivitySection({
                           </span>
                           <span className="text-slate-300">·</span>
                           <span>
-                            พยาบาล {activePoint.staffCount} คน × {activePoint.workingDaysInMonth} วัน
+                            FT {activePoint.fullTimeStaffCount} คน × {activePoint.workingDaysInMonth} วัน
+                            {activePoint.partTimeHours > 0
+                              ? ` + PT ${formatHoursDecimal(activePoint.partTimeHours)} ชม.`
+                              : ''}
                           </span>
                         </div>
                       ) : (
@@ -1354,7 +1466,7 @@ export function MonthlyProductivitySection({
                       role="img"
                       aria-label="กราฟ Productivity ต่อเดือนตามสูตรกองการพยาบาล"
                     >
-                      {/* Optimal target band 90% - 110% (Division of Nursing) */}
+                      {/* Optimal target band 90% - 110% */}
                       <rect
                         x={padLeft}
                         y={yFor(110)}
@@ -1421,7 +1533,7 @@ export function MonthlyProductivitySection({
                             }
                           >
                             <title>
-                              {`${row.fullLabel}: Productivity ${row.productivityPct.toFixed(1)}% (${formatHoursDecimal(row.requiredHours)} / ${formatHoursDecimal(row.providedStaffHours)} ชม. · พยาบาล ${row.staffCount} คน × ${row.workingDaysInMonth} วัน)`}
+                              {`${row.fullLabel}: Productivity ${row.productivityPct.toFixed(1)}% (${formatHoursDecimal(row.requiredHours)} / ${formatHoursDecimal(row.providedStaffHours)} ชม. · วันทำการ ${row.workingDaysInMonth} วัน)`}
                             </title>
 
                             <rect
@@ -1479,7 +1591,7 @@ export function MonthlyProductivitySection({
                               fill="#94a3b8"
                               fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
                             >
-                              {row.staffCount} คน · {row.totalCases} ราย
+                              {row.workingDaysInMonth}วัน · {row.totalCases}ราย
                             </text>
                           </g>
                         );
@@ -1489,16 +1601,46 @@ export function MonthlyProductivitySection({
                 </div>
               )}
 
-              {/* Monthly Breakdown Table with Inline Per-Month Nurse Count & Workday Editing */}
-              <div className="space-y-1.5">
+              {/* Monthly Breakdown Table with Full-time (7) + Unfixed Per-Month Part-time + Official Workdays */}
+              <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
                   <span>
-                    สามารถปรับ <strong className="text-[#243040]">จำนวนพยาบาล (คน)</strong> และ{' '}
-                    <strong className="text-[#243040]">วันทำการ (วัน)</strong> แยกเฉพาะแต่ละเดือนได้โดยตรงในตารางด้านล่าง
+                    <strong className="text-[#243040]">Full-time {config.fullTimeStaffCount} คน</strong>{' '}
+                    คิดตามวันทำการราชการจริง (จ.–ศ. หักวันหยุดราชการไทย) · กรอก{' '}
+                    <strong className="text-[#243040]">Part-time</strong>{' '}
+                    เพิ่มแยกเฉพาะแต่ละเดือนได้โดยตรง (ค่าเริ่มต้นเว้นว่าง ไม่ fix ตัวเลข)
                   </span>
-                  <span>
-                    คลิกชื่อเดือนเพื่อกรองข้อมูลทั้งแดชบอร์ด
-                  </span>
+
+                  <div className="no-print inline-flex items-center gap-1.5">
+                    <span className="text-slate-500 font-medium whitespace-nowrap">
+                      หน่วยกรอก Part-time:
+                    </span>
+                    <div className="inline-flex items-center gap-0.5 p-0.5 bg-slate-100 rounded-lg">
+                      {(
+                        [
+                          { key: 'hours', label: 'ชม./เดือน' },
+                          { key: 'shifts', label: `เวร (×${config.hoursPerDay}ชม.)` },
+                          { key: 'staff', label: 'คน' },
+                        ] as const
+                      ).map((u) => (
+                        <button
+                          key={u.key}
+                          type="button"
+                          onClick={() => {
+                            setPartTimeDrafts({});
+                            updateConfig({ partTimeUnit: u.key });
+                          }}
+                          className={`px-2 py-0.5 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                            config.partTimeUnit === u.key
+                              ? 'bg-white text-[#243040] shadow-xs font-semibold'
+                              : 'text-slate-600 hover:text-[#243040]'
+                          }`}
+                        >
+                          {u.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
 
                 <div className="overflow-x-auto">
@@ -1526,17 +1668,20 @@ export function MonthlyProductivitySection({
                             ? 'ชม.พยาบาลที่ต้องการ'
                             : 'ชม.ภาระงาน OR'}
                         </th>
-                        <th className="py-2 px-2 font-semibold text-right whitespace-nowrap">
-                          พยาบาล (คน)
+                        <th
+                          className="py-2 px-2 font-semibold text-right whitespace-nowrap"
+                          title="วันทำการราชการ = จันทร์–ศุกร์ หักวันหยุดราชการและวันหยุดชดเชยในเดือนนั้น (แก้ไขได้หากมีวันหยุดเฉพาะ)"
+                        >
+                          วันทำการราชการ
                         </th>
                         <th className="py-2 px-2 font-semibold text-right whitespace-nowrap">
-                          วันทำการ (วัน)
+                          Full-time
                         </th>
                         <th className="py-2 px-2 font-semibold text-right whitespace-nowrap">
-                          ชม.ทำงานจริง ({config.hoursPerDay}ชม./วัน)
+                          Part-time ({partTimeUnitLabel})
                         </th>
                         <th className="py-2 px-2 font-semibold text-right whitespace-nowrap">
-                          ชม./คน
+                          ชม.ทำงานจริงรวม
                         </th>
                         <th className="py-2 pl-2 font-semibold text-right whitespace-nowrap">
                           Productivity
@@ -1548,6 +1693,13 @@ export function MonthlyProductivitySection({
                         const isSelected = activeMonth === row.monthKey;
                         const band = getBandMeta(row.bandStatus);
                         const ivPlusCount = row.asa4Count + row.asa5PlusCount;
+                        const holidaySummaryTitle =
+                          row.weekdayHolidays.length > 0
+                            ? `วันทำการปกติ ${row.weekdaysInMonth ?? '-'} วัน − หยุดราชการ ${row.weekdayHolidays.length} วัน:\n${row.weekdayHolidays
+                                .map((h) => `• ${h.day} (${h.name})`)
+                                .join('\n')}`
+                            : `วันทำการปกติ ${row.weekdaysInMonth ?? '-'} วัน (ไม่มีวันหยุดราชการในวันจันทร์–ศุกร์)`;
+
                         return (
                           <tr
                             key={`prow-${row.monthKey}`}
@@ -1559,11 +1711,15 @@ export function MonthlyProductivitySection({
                             }`}
                           >
                             <td className="py-2 pr-3 font-sans text-[#243040] whitespace-nowrap">
-                              <span>{row.fullLabel}</span>
-                              {row.activeDays > 0 && (
-                                <span className="ml-1.5 text-[11px] font-mono text-slate-400">
-                                  (ผ่าตัด {row.activeDays} วัน)
-                                </span>
+                              <div>{row.fullLabel}</div>
+                              {row.weekdayHolidays.length > 0 && (
+                                <div
+                                  className="text-[10px] text-slate-400 truncate max-w-[210px]"
+                                  title={holidaySummaryTitle}
+                                >
+                                  หยุดราชการ {row.weekdayHolidays.length} วัน:{' '}
+                                  {row.weekdayHolidays.map((h) => h.name).join(', ')}
+                                </div>
                               )}
                             </td>
                             <td className="py-2 px-2 text-right whitespace-nowrap text-[#243040]">
@@ -1598,58 +1754,104 @@ export function MonthlyProductivitySection({
                             <td
                               className="py-1.5 px-2 text-right whitespace-nowrap"
                               onClick={(e) => e.stopPropagation()}
+                              title={holidaySummaryTitle}
                             >
-                              <input
-                                type="number"
-                                min={1}
-                                max={200}
-                                aria-label={`จำนวนพยาบาลเดือน ${row.fullLabel}`}
-                                value={
-                                  row.monthKey in staffDrafts
-                                    ? staffDrafts[row.monthKey]
-                                    : String(row.staffCount)
-                                }
-                                onChange={(e) =>
-                                  handleStaffInputChange(row.monthKey, e.target.value)
-                                }
-                                onBlur={() => handleStaffInputBlur(row.monthKey)}
-                                className={`w-14 text-right rounded border px-1.5 py-0.5 text-xs font-mono tabular-nums focus:outline-none focus:border-pblue-400 ${
-                                  row.hasCustomStaffCount
-                                    ? 'bg-pblue-50/70 border-pblue-300 text-pblue-900 font-semibold'
-                                    : 'bg-white border-pborder text-[#243040]'
-                                }`}
-                              />
+                              <div className="inline-flex items-center justify-end gap-1">
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={31}
+                                  aria-label={`วันทำการราชการเดือน ${row.fullLabel}`}
+                                  value={
+                                    row.monthKey in workdayDrafts
+                                      ? workdayDrafts[row.monthKey]
+                                      : String(row.workingDaysInMonth)
+                                  }
+                                  onChange={(e) =>
+                                    handleWorkdayInputChange(row.monthKey, e.target.value)
+                                  }
+                                  onBlur={() => handleWorkdayInputBlur(row.monthKey)}
+                                  className={`w-12 text-right rounded border px-1.5 py-0.5 text-xs font-mono tabular-nums focus:outline-none focus:border-pblue-400 ${
+                                    row.hasCustomWorkdays
+                                      ? 'bg-pblue-50/70 border-pblue-300 text-pblue-900 font-semibold'
+                                      : 'bg-white border-pborder text-slate-700'
+                                  }`}
+                                />
+                                <span className="text-[11px] text-slate-400 font-sans">วัน</span>
+                              </div>
                             </td>
                             <td
                               className="py-1.5 px-2 text-right whitespace-nowrap"
                               onClick={(e) => e.stopPropagation()}
                             >
-                              <input
-                                type="number"
-                                min={1}
-                                max={31}
-                                aria-label={`วันทำการเดือน ${row.fullLabel}`}
-                                value={
-                                  row.monthKey in workdayDrafts
-                                    ? workdayDrafts[row.monthKey]
-                                    : String(row.workingDaysInMonth)
-                                }
-                                onChange={(e) =>
-                                  handleWorkdayInputChange(row.monthKey, e.target.value)
-                                }
-                                onBlur={() => handleWorkdayInputBlur(row.monthKey)}
-                                className={`w-14 text-right rounded border px-1.5 py-0.5 text-xs font-mono tabular-nums focus:outline-none focus:border-pblue-400 ${
-                                  row.hasCustomWorkdays
-                                    ? 'bg-pblue-50/70 border-pblue-300 text-pblue-900 font-semibold'
-                                    : 'bg-white border-pborder text-slate-700'
-                                }`}
-                              />
+                              <div className="inline-flex items-center justify-end gap-1">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={200}
+                                  aria-label={`พยาบาล Full-time เดือน ${row.fullLabel}`}
+                                  value={
+                                    row.monthKey in fullTimeDrafts
+                                      ? fullTimeDrafts[row.monthKey]
+                                      : String(row.fullTimeStaffCount)
+                                  }
+                                  onChange={(e) =>
+                                    handleFullTimeInputChange(row.monthKey, e.target.value)
+                                  }
+                                  onBlur={() => handleFullTimeInputBlur(row.monthKey)}
+                                  className={`w-12 text-right rounded border px-1.5 py-0.5 text-xs font-mono tabular-nums focus:outline-none focus:border-pblue-400 ${
+                                    row.hasCustomFullTime
+                                      ? 'bg-pblue-50/70 border-pblue-300 text-pblue-900 font-semibold'
+                                      : 'bg-white border-pborder text-[#243040]'
+                                  }`}
+                                />
+                                <span className="text-[11px] text-slate-400 font-sans">คน</span>
+                              </div>
                             </td>
-                            <td className="py-2 px-2 text-right whitespace-nowrap text-slate-500">
-                              {formatHoursDecimal(row.providedStaffHours)}
+                            <td
+                              className="py-1.5 px-2 text-right whitespace-nowrap"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <div className="inline-flex items-center justify-end gap-1">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={5000}
+                                  step={config.partTimeUnit === 'hours' ? 0.5 : 1}
+                                  placeholder="0"
+                                  aria-label={`Part-time เดือน ${row.fullLabel} (${partTimeUnitLabel})`}
+                                  value={
+                                    row.monthKey in partTimeDrafts
+                                      ? partTimeDrafts[row.monthKey]
+                                      : row.partTimeRawValue !== null
+                                        ? String(row.partTimeRawValue)
+                                        : ''
+                                  }
+                                  onChange={(e) =>
+                                    handlePartTimeChange(row.monthKey, e.target.value)
+                                  }
+                                  onBlur={() => handlePartTimeBlur(row.monthKey)}
+                                  className={`w-16 text-right rounded border px-1.5 py-0.5 text-xs font-mono tabular-nums placeholder:text-slate-300 focus:outline-none focus:border-pblue-400 ${
+                                    row.partTimeRawValue !== null
+                                      ? 'bg-pblue-50/70 border-pblue-300 text-pblue-900 font-semibold'
+                                      : 'bg-white border-pborder text-[#243040]'
+                                  }`}
+                                />
+                                {config.partTimeUnit !== 'hours' && row.partTimeHours > 0 && (
+                                  <span className="text-[10px] text-pblue-700">
+                                    (+{formatHoursDecimal(row.partTimeHours)}ชม.)
+                                  </span>
+                                )}
+                              </div>
                             </td>
-                            <td className="py-2 px-2 text-right whitespace-nowrap text-pblue-800">
-                              {row.hoursPerStaff.toFixed(1)}
+                            <td className="py-2 px-2 text-right whitespace-nowrap text-slate-600">
+                              <div>{formatHoursDecimal(row.providedStaffHours)}</div>
+                              {row.partTimeHours > 0 && (
+                                <div className="text-[10px] text-slate-400">
+                                  FT {formatHoursDecimal(row.fullTimeProvidedHours)} + PT{' '}
+                                  {formatHoursDecimal(row.partTimeHours)}
+                                </div>
+                              )}
                             </td>
                             <td className="py-2 pl-2 text-right whitespace-nowrap">
                               <span className={`font-bold ${band.textClass}`}>
@@ -1683,17 +1885,19 @@ export function MonthlyProductivitySection({
                           <td className="py-2 px-2 text-right whitespace-nowrap">
                             {formatHoursDecimal(totals.totalRequiredHours)}
                           </td>
+                          <td className="py-2 px-2 text-right whitespace-nowrap text-slate-600">
+                            {totals.totalWorkdays} วัน
+                          </td>
+                          <td className="py-2 px-2 text-right whitespace-nowrap text-slate-700">
+                            {totals.avgFullTimePerMonth} คน
+                          </td>
                           <td className="py-2 px-2 text-right whitespace-nowrap text-pblue-800">
-                            {totals.avgStaffPerMonth}
+                            {totals.totalPartTimeHours > 0
+                              ? `+${formatHoursDecimal(totals.totalPartTimeHours)} ชม.`
+                              : '—'}
                           </td>
-                          <td className="py-2 px-2 text-right whitespace-nowrap text-slate-500">
-                            —
-                          </td>
-                          <td className="py-2 px-2 text-right whitespace-nowrap text-slate-500">
+                          <td className="py-2 px-2 text-right whitespace-nowrap text-slate-600">
                             {formatHoursDecimal(totals.totalProvidedHours)}
-                          </td>
-                          <td className="py-2 px-2 text-right whitespace-nowrap text-pblue-800">
-                            {totals.avgHoursPerStaffPerMonth.toFixed(1)}
                           </td>
                           <td className="py-2 pl-2 text-right whitespace-nowrap">
                             <span className={headlineBand.textClass}>
@@ -1710,11 +1914,11 @@ export function MonthlyProductivitySection({
               <div className="text-[11px] text-slate-500 flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100">
                 <span>
                   {config.formulaMode === 'nursing_division_asa'
-                    ? `สูตรกองการพยาบาล: (Σ [เคสแต่ละ ASA × ชม.มาตรฐาน: I=${config.asaWeights.asa1}, II=${config.asaWeights.asa2}, III=${config.asaWeights.asa3}, IV=${config.asaWeights.asa4}, V–VI=${config.asaWeights.asa5Plus}] ÷ [พยาบาลรายเดือน × วันทำการ × ${config.hoursPerDay} ชม.]) × 100`
-                    : `สูตรเวลาจริง OR: (ชั่วโมงให้ยาระงับฯ จริง ÷ [พยาบาลรายเดือน × วันทำการ × ${config.hoursPerDay} ชม.]) × 100`}
+                    ? `สูตรกองการพยาบาล: (Σ [เคสตาม ASA × ชม.มาตรฐาน: I=${config.asaWeights.asa1}, II=${config.asaWeights.asa2}, III=${config.asaWeights.asa3}, IV=${config.asaWeights.asa4}, V–VI=${config.asaWeights.asa5Plus}] ÷ [(Full-time ${config.fullTimeStaffCount} คน × วันทำการราชการ × ${config.hoursPerDay} ชม.) + ชม. Part-time]) × 100`
+                    : `สูตรเวลาจริง OR: (ชั่วโมงให้ยาระงับฯ จริง ÷ [(Full-time ${config.fullTimeStaffCount} คน × วันทำการราชการ × ${config.hoursPerDay} ชม.) + ชม. Part-time]) × 100`}
                 </span>
                 <span>
-                  เกณฑ์เหมาะสม 90–110% (&lt;90% เกินอัตรากำลัง · &gt;110% ขาดอัตรากำลัง)
+                  วันหยุดราชการไม่รวมวันแรงงาน 1 พ.ค. · เกณฑ์เหมาะสม 90–110%
                 </span>
               </div>
             </>

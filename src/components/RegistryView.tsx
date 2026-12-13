@@ -4,6 +4,7 @@ import {
   Ban,
   Building2,
   Calendar,
+  CalendarRange,
   CheckSquare,
   ClipboardCheck,
   CloudDownload,
@@ -64,9 +65,14 @@ import {
 } from '../utils/exportReports';
 import { formatOperationDisplay } from '../utils/operationParser';
 import {
+  FirebaseCapacityStatus,
+  formatBytesReadable,
+} from '../utils/firebaseAudit';
+import {
   downloadPrintableHtmlFile,
   tryPrintViaHiddenIframe,
 } from '../utils/hospitalPrintEngine';
+import { DateRangeCleanupBar } from './DateRangeCleanupBar';
 import { ThaiDateInput } from './ThaiDateInput';
 
 function getUpdatedMillis(ts: unknown): number {
@@ -85,7 +91,12 @@ interface RegistryViewProps {
   surgeonOptions: string[];
   isLoading?: boolean;
   userEmail?: string | null;
+  currentUid?: string | null;
   cloudCount?: number;
+  cloudRecords?: PreAnestheticEvaluation[];
+  cloudDocBytesById?: Record<string, number>;
+  capacityStatus?: FirebaseCapacityStatus;
+  openDateRangeCleanupNonce?: number;
   unsyncedLocalCount?: number;
   isSyncingLocal?: boolean;
   isPullingCloud?: boolean;
@@ -95,6 +106,10 @@ interface RegistryViewProps {
   onSignIn?: () => void;
   onSyncLocalToCloud?: () => void;
   onPullFromCloud?: () => void;
+  onOpenCleanupModal?: () => void;
+  onBatchDeleteRecords?: (
+    recordIds: string[],
+  ) => Promise<{ deletedCount: number; skippedCount: number; errorCount: number }>;
   onImportJsonFile?: (file: File) => void;
   onEdit: (record: PreAnestheticEvaluation) => void;
   onOpenPostOp?: (record: PreAnestheticEvaluation) => void;
@@ -280,7 +295,12 @@ export function RegistryView({
   surgeonOptions,
   isLoading = false,
   userEmail,
+  currentUid,
   cloudCount = 0,
+  cloudRecords = [],
+  cloudDocBytesById = {},
+  capacityStatus,
+  openDateRangeCleanupNonce = 0,
   unsyncedLocalCount = 0,
   isSyncingLocal = false,
   isPullingCloud = false,
@@ -290,6 +310,8 @@ export function RegistryView({
   onSignIn,
   onSyncLocalToCloud,
   onPullFromCloud,
+  onOpenCleanupModal,
+  onBatchDeleteRecords,
   onImportJsonFile,
   onEdit,
   onOpenPostOp,
@@ -304,6 +326,8 @@ export function RegistryView({
 
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const dateRangeCleanupRef = useRef<HTMLDivElement | null>(null);
+  const [showDateRangeCleanup, setShowDateRangeCleanup] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [dateScope, setDateScope] = useState<DateScope>('all');
   const [statusFilter, setStatusFilter] = useState<
@@ -336,6 +360,18 @@ export function RegistryView({
       searchInputRef.current?.select();
     }
   }, [focusSearchNonce]);
+
+  useEffect(() => {
+    if (openDateRangeCleanupNonce > 0) {
+      setShowDateRangeCleanup(true);
+      requestAnimationFrame(() => {
+        dateRangeCleanupRef.current?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'nearest',
+        });
+      });
+    }
+  }, [openDateRangeCleanupNonce]);
 
   const hasActiveSearchOrFilter = Boolean(
     searchQuery.trim() ||
@@ -838,44 +874,71 @@ export function RegistryView({
 
   return (
     <div className="space-y-4">
-      {/* Storage & Backup Archive Bar */}
+      {/* Compact Cloud & Backup Bar */}
       <div
-        className={`rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 ${
-          userEmail
-            ? 'bg-pgreen-50/80 border-pgreen-200'
-            : 'bg-pblue-50/80 border-pblue-200'
+        className={`rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 ${
+          capacityStatus?.level === 'critical'
+            ? 'bg-rose-50/90 border-rose-300'
+            : capacityStatus?.level === 'warning'
+              ? 'bg-amber-50/90 border-amber-300'
+              : userEmail
+                ? 'bg-white border-pborder'
+                : 'bg-pblue-50/70 border-pblue-200'
         }`}
       >
-        <div className="flex items-start gap-2.5 min-w-0">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
           <Database
-            className={`w-4 h-4 mt-0.5 shrink-0 ${
-              userEmail ? 'text-pgreen-800' : 'text-pblue-800'
+            className={`w-4 h-4 shrink-0 ${
+              capacityStatus?.level === 'critical'
+                ? 'text-rose-700'
+                : capacityStatus?.level === 'warning'
+                  ? 'text-amber-700'
+                  : userEmail
+                    ? 'text-pgreen-800'
+                    : 'text-pblue-800'
             }`}
           />
-          <div className="min-w-0">
-            <div className="text-xs font-bold text-[#243040]">
-              {userEmail
-                ? `แหล่งจัดเก็บข้อมูล: ฐานข้อมูล Cloud (${userEmail}) · ${cloudCount} ราย${
-                    unsyncedLocalCount > 0 ? ` · ในเครื่องรอซิงค์ ${unsyncedLocalCount} ราย` : ''
-                  }`
-                : `แหล่งจัดเก็บปัจจุบัน: เฉพาะในเครื่องนี้ (${records.length} ราย) — ยังไม่ได้เชื่อมต่อ Cloud`}
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs">
+              <span className="font-semibold text-[#243040]">
+                {userEmail
+                  ? `Cloud (${userEmail})`
+                  : `ในเครื่องนี้ (${records.length} ราย)`}
+              </span>
+              {userEmail && (
+                <span className="font-mono tabular-nums text-[11px] text-slate-600">
+                  {capacityStatus
+                    ? `${capacityStatus.cloudCount.toLocaleString('th-TH')} / ${capacityStatus.queryLimit.toLocaleString('th-TH')} รายการ (${capacityStatus.countPercent}%) · ${formatBytesReadable(capacityStatus.totalCloudBytes)}`
+                    : `${cloudCount.toLocaleString('th-TH')} รายการ`}
+                  {unsyncedLocalCount > 0 ? ` · รอซิงค์ ${unsyncedLocalCount}` : ''}
+                </span>
+              )}
             </div>
-            <p className="text-xs text-slate-600 mt-0.5">
-              {userEmail
-                ? 'ใบ Pre-op ทุกใบถูกเก็บถาวรบน Cloud ผูกกับบัญชี Google นี้ สามารถค้นหาย้อนหลังได้ทุกเครื่อง และดาวน์โหลดไฟล์สำรอง (.json) เก็บไว้ในคอมพิวเตอร์/Google Drive เพิ่มเติมได้'
-                : 'หากต้องการค้นหาข้อมูลเก่าข้ามเครื่องหรือเปิดจากลิงก์อื่น แนะนำให้เข้าสู่ระบบ Google เพื่อจัดเก็บบน Cloud ถาวร หรือดาวน์โหลดไฟล์สำรอง (.json) เก็บไว้'}
-            </p>
+            {userEmail && capacityStatus && (
+              <div className="w-full max-w-md h-1 bg-slate-100 rounded-full overflow-hidden">
+                <div
+                  className={`h-full transition-all ${
+                    capacityStatus.level === 'critical'
+                      ? 'bg-rose-600'
+                      : capacityStatus.level === 'warning'
+                        ? 'bg-amber-500'
+                        : 'bg-emerald-600'
+                  }`}
+                  style={{ width: `${Math.min(100, Math.max(2, capacityStatus.countPercent))}%` }}
+                />
+              </div>
+            )}
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
           {!userEmail && onSignIn && (
             <button
               type="button"
               onClick={onSignIn}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-pblue-600 rounded-lg hover:bg-pblue-700 transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-white bg-pblue-600 rounded-lg hover:bg-pblue-700 transition-colors whitespace-nowrap"
             >
               <LogIn className="w-3.5 h-3.5" />
-              เข้าสู่ระบบ Google (เก็บบน Cloud)
+              เข้าสู่ระบบ Google
             </button>
           )}
           {userEmail && unsyncedLocalCount > 0 && onSyncLocalToCloud && (
@@ -883,12 +946,10 @@ export function RegistryView({
               type="button"
               disabled={isSyncingLocal}
               onClick={onSyncLocalToCloud}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-pgreen-600 rounded-lg hover:bg-pgreen-800 disabled:opacity-60 transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-white bg-pgreen-600 rounded-lg hover:bg-pgreen-800 disabled:opacity-60 transition-colors whitespace-nowrap"
             >
               <UploadCloud className="w-3.5 h-3.5" />
-              {isSyncingLocal
-                ? 'กำลังซิงค์...'
-                : `ซิงค์ขึ้น Cloud (${unsyncedLocalCount} ราย)`}
+              {isSyncingLocal ? 'กำลังซิงค์...' : `ซิงค์ (${unsyncedLocalCount})`}
             </button>
           )}
           {userEmail && onPullFromCloud && (
@@ -896,10 +957,36 @@ export function RegistryView({
               type="button"
               onClick={onPullFromCloud}
               disabled={isPullingCloud}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-pgreen-800 bg-white border border-pgreen-300 rounded-lg hover:bg-pgreen-50 disabled:opacity-60 transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-pgreen-800 bg-white border border-pgreen-300 rounded-lg hover:bg-pgreen-50 disabled:opacity-60 transition-colors whitespace-nowrap"
             >
               <CloudDownload className="w-3.5 h-3.5" />
-              {isPullingCloud ? 'กำลังดึงข้อมูล...' : 'ดึงข้อมูลล่าสุดจาก Cloud'}
+              {isPullingCloud ? 'กำลังดึง...' : 'ดึงล่าสุด'}
+            </button>
+          )}
+          {onBatchDeleteRecords && (
+            <button
+              type="button"
+              onClick={() => setShowDateRangeCleanup((prev) => !prev)}
+              title="เปิดแถบเลือกระยะเวลาหรือช่วงวันที่เพื่อลบข้อมูลเก่าและเพิ่มพื้นที่ Firebase"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                showDateRangeCleanup
+                  ? 'bg-rose-700 text-white border-rose-700'
+                  : 'text-rose-800 bg-rose-50 border-rose-300 hover:bg-rose-100'
+              }`}
+            >
+              <CalendarRange className="w-3.5 h-3.5" />
+              ลบตามช่วงเวลา
+            </button>
+          )}
+          {onOpenCleanupModal && (
+            <button
+              type="button"
+              onClick={onOpenCleanupModal}
+              title="ตรวจสอบพื้นที่ Firebase ค้นหารายการซ้ำ/ร่างว่าง/เคสทดสอบ/เคสเก่า และลบเพื่อเพิ่มพื้นที่"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-300 rounded-lg hover:bg-amber-100 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Database className="w-3.5 h-3.5 text-amber-700" />
+              ตรวจสอบ Firebase
             </button>
           )}
           <button
@@ -907,10 +994,10 @@ export function RegistryView({
             onClick={() => exportAllEvaluationsJson(records)}
             disabled={records.length === 0}
             title="ดาวน์โหลดใบ Pre-op และ Post-op ทั้งหมดเก็บเป็นไฟล์สำรอง (.json)"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-pborder rounded-lg hover:bg-pblue-50 disabled:opacity-50 transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-pborder rounded-lg hover:bg-pblue-50 disabled:opacity-50 transition-colors whitespace-nowrap"
           >
             <Archive className="w-3.5 h-3.5 text-pblue-600" />
-            สำรองข้อมูลทั้งหมด (.json)
+            สำรอง .json
           </button>
           {onImportJsonFile && (
             <>
@@ -931,15 +1018,30 @@ export function RegistryView({
                 type="button"
                 onClick={() => jsonInputRef.current?.click()}
                 title="นำเข้าใบ Pre-op เดี่ยว หรือไฟล์สำรองทั้งหมด (.json) กลับเข้าทะเบียน"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap"
               >
                 <Upload className="w-3.5 h-3.5 text-blue-800" />
-                นำเข้าไฟล์สำรอง (.json)
+                นำเข้า .json
               </button>
             </>
           )}
         </div>
       </div>
+
+      {/* Inline Date-Range Deletion Bar */}
+      {showDateRangeCleanup && onBatchDeleteRecords && (
+        <div ref={dateRangeCleanupRef}>
+          <DateRangeCleanupBar
+            records={records}
+            cloudRecords={cloudRecords}
+            cloudDocBytesById={cloudDocBytesById}
+            currentUid={currentUid}
+            currentEmail={userEmail}
+            onBatchDeleteRecords={onBatchDeleteRecords}
+            onClose={() => setShowDateRangeCleanup(false)}
+          />
+        </div>
+      )}
 
       {/* Unsaved open Pre-op form reminder */}
       {unsavedCurrentForm && onSaveCurrentForm && (
@@ -962,372 +1064,61 @@ export function RegistryView({
         </div>
       )}
 
-      {/* Unified Surgery Folder & Registry Overview Strip */}
-      <div className="bg-white border border-pborder rounded-xl px-4 py-3 space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
+      {/* Unified Registry Search & Filter Toolbar */}
+      <div className="bg-white border border-pborder rounded-xl p-3.5 space-y-3">
+        {/* Header Row: Title + Compact Checklist Totals + Primary Actions */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <h2 className="text-sm font-bold text-[#243040]">
-              ทะเบียนผ่าตัดและเช็คลิสต์การเยี่ยมผู้ป่วย ({registryCounts.total} ราย)
+              ทะเบียนผ่าตัด ({registryCounts.total})
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-              ตรวจสอบสถานะเยี่ยม Pre-op / Post-op รายเคสได้ทันที · คลิกชื่อผู้ป่วยเพื่อเข้าแก้ไขใบ Pre-op หรือคลิกช่องเช็คลิสต์ของแต่ละรายเพื่อเปิดบันทึกข้อมูล
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            <button
-              type="button"
-              onClick={() => resetAllFilters()}
-              className={`px-2.5 py-1 rounded-md border font-medium tabular-nums transition-colors ${
-                !hasActiveSearchOrFilter
-                  ? 'bg-pblue-600 text-white border-pblue-600'
-                  : 'bg-white text-slate-700 border-pborder hover:bg-pblue-50'
-              }`}
-            >
-              ทั้งหมด {registryCounts.total}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setDateFrom('');
-                setDateTo('');
-                setDateScope((prev) => (prev === 'today' ? 'all' : 'today'));
-              }}
-              className={`px-2.5 py-1 rounded-md border font-medium tabular-nums transition-colors ${
-                dateScope === 'today'
-                  ? 'bg-pblue-50 text-pblue-800 border-pblue-300 font-semibold'
-                  : 'bg-white text-slate-700 border-pborder hover:bg-pblue-50/50'
-              }`}
-            >
-              วันนี้ {registryCounts.todayCount}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setDateFrom('');
-                setDateTo('');
-                setDateScope((prev) => (prev === 'tomorrow' ? 'all' : 'tomorrow'));
-              }}
-              className={`px-2.5 py-1 rounded-md border font-medium tabular-nums transition-colors ${
-                dateScope === 'tomorrow'
-                  ? 'bg-pgreen-50 text-pgreen-800 border-pgreen-300 font-semibold'
-                  : 'bg-white text-slate-700 border-pborder hover:bg-pgreen-50/50'
-              }`}
-            >
-              พรุ่งนี้ {registryCounts.tomorrowCount}
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setStatusFilter((prev) => (prev === 'postponed' ? 'ALL' : 'postponed'))
-              }
-              className={`px-2.5 py-1 rounded-md border font-medium tabular-nums transition-colors ${
-                statusFilter === 'postponed'
-                  ? 'bg-pyellow-100 text-pyellow-800 border-pyellow-300 font-semibold'
-                  : 'bg-white text-slate-700 border-pborder hover:bg-pyellow-50/50'
-              }`}
-            >
-              เลื่อนผ่าตัด {registryCounts.postponed}
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setStatusFilter((prev) => (prev === 'cancelled' ? 'ALL' : 'cancelled'))
-              }
-              className={`px-2.5 py-1 rounded-md border font-medium tabular-nums transition-colors ${
-                statusFilter === 'cancelled'
-                  ? 'bg-rose-100 text-rose-800 border-rose-400 font-semibold'
-                  : 'bg-white text-rose-700 border-rose-200 hover:bg-rose-50/60'
-              }`}
-            >
-              ยกเลิกผ่าตัด {registryCounts.cancelled}
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setStatusFilter((prev) => (prev === 'not_visited' ? 'ALL' : 'not_visited'))
-              }
-              className={`px-2.5 py-1 rounded-md border font-medium tabular-nums transition-colors ${
-                statusFilter === 'not_visited'
-                  ? 'bg-prose-50 text-prose-800 border-prose-300 font-semibold'
-                  : 'bg-white text-slate-700 border-pborder hover:bg-prose-50/50'
-              }`}
-            >
-              ไม่ได้เยี่ยม Pre-op {registryCounts.notVisited}
-            </button>
-          </div>
-        </div>
-
-        {/* Visit Checklist Quick Status Strip */}
-        <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setStatusFilter((prev) => (prev === 'draft' ? 'ALL' : 'draft'))}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-medium tabular-nums transition-colors ${
-                statusFilter === 'draft'
-                  ? 'bg-amber-100 text-amber-900 border-amber-400 font-semibold'
-                  : 'bg-amber-50/70 text-amber-900 border-amber-200 hover:bg-amber-100/70'
-              }`}
-            >
-              <Square className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-              ยังไม่เยี่ยม Pre-op: <strong>{registryCounts.draft}</strong>
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setStatusFilter((prev) => (prev === 'evaluated' ? 'ALL' : 'evaluated'))
-              }
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-medium tabular-nums transition-colors ${
-                statusFilter === 'evaluated'
-                  ? 'bg-emerald-100 text-emerald-900 border-emerald-400 font-semibold'
-                  : 'bg-emerald-50/70 text-emerald-900 border-emerald-200 hover:bg-emerald-100/70'
-              }`}
-            >
-              <CheckSquare className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-              เยี่ยม Pre-op แล้ว: <strong>{registryCounts.preOpDone}</strong>
-            </button>
-            <span className="text-slate-300 hidden sm:inline">|</span>
-            <button
-              type="button"
-              onClick={() =>
-                setStatusFilter((prev) => (prev === 'not_post_op' ? 'ALL' : 'not_post_op'))
-              }
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-medium tabular-nums transition-colors ${
-                statusFilter === 'not_post_op'
-                  ? 'bg-slate-200 text-slate-900 border-slate-400 font-semibold'
-                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-              }`}
-            >
-              <Square className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-              ยังไม่เยี่ยม Post-op: <strong>{registryCounts.notPostOp}</strong>
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setStatusFilter((prev) =>
-                  prev === 'post_op_completed' ? 'ALL' : 'post_op_completed',
-                )
-              }
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-medium tabular-nums transition-colors ${
-                statusFilter === 'post_op_completed'
-                  ? 'bg-emerald-100 text-emerald-900 border-emerald-400 font-semibold'
-                  : 'bg-emerald-50/70 text-emerald-900 border-emerald-200 hover:bg-emerald-100/70'
-              }`}
-            >
-              <CheckSquare className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-              เยี่ยม Post-op แล้ว: <strong>{registryCounts.postOpDone}</strong>
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setStatusFilter((prev) => (prev === 'both_done' ? 'ALL' : 'both_done'))
-              }
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-medium tabular-nums transition-colors ${
-                statusFilter === 'both_done'
-                  ? 'bg-blue-100 text-blue-900 border-blue-400 font-semibold'
-                  : 'bg-blue-50/60 text-blue-900 border-blue-200 hover:bg-blue-100/70'
-              }`}
-            >
-              <ClipboardCheck className="w-3.5 h-3.5 text-blue-700 shrink-0" />
-              เยี่ยมครบทั้งคู่: <strong>{registryCounts.bothDone}</strong>
-            </button>
-          </div>
-          {filtered.length > 0 && (
-            <div className="text-[11px] font-mono tabular-nums text-slate-600 whitespace-nowrap">
-              ในรายการนี้: Pre-op <strong className="text-emerald-700">{filteredChecklistSummary.preDone}</strong>/{filteredChecklistSummary.total} · Post-op <strong className="text-emerald-700">{filteredChecklistSummary.postDone}</strong>/{filteredChecklistSummary.postTarget}
-              {filteredChecklistSummary.postTarget > 0
-                ? ` (${
-                    filteredChecklistSummary.postPct % 1 === 0
-                      ? filteredChecklistSummary.postPct.toFixed(0)
-                      : filteredChecklistSummary.postPct.toFixed(1)
-                  }%)`
-                : ''}
-              {filteredChecklistSummary.postExcluded > 0
-                ? ` (ไม่นับเลื่อน/ยกเลิก/รอผ่าตัด ${filteredChecklistSummary.postExcluded})`
-                : ''}
-              {filteredChecklistSummary.cancelledCount > 0
-                ? ` · ยกเลิกผ่าตัด ${filteredChecklistSummary.cancelledCount} ราย`
-                : ''}{' '}
-              · ความสมบูรณ์เฉลี่ย <strong className="text-pblue-800">{filteredChecklistSummary.avgCompleteness}%</strong>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Search & Controls Toolbar */}
-      <div className="bg-white border border-pborder rounded-xl p-4 space-y-3">
-        {/* Row 1: Unified Quick Search + Date Lookup + Primary Actions */}
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div className="flex flex-wrap items-end gap-2.5 flex-1 min-w-[260px]">
-            {/* Unified Smart Search (HN / AN / Name / Date BE-CE / Doctor / Ward / Operation) */}
-            <label className="flex flex-col gap-1 flex-1 min-w-[240px] max-w-md">
-              <span className="text-[11px] font-semibold text-slate-700">
-                ค้นหาใบ Pre-op เก่า (HN, AN, ชื่อ-สกุล, วันที่ พ.ศ. เช่น 25/11/69, แพทย์, หัตถการ)
+            {filtered.length > 0 && (
+              <span className="text-xs font-mono tabular-nums text-slate-600">
+                Pre-op <strong className="text-emerald-700">{filteredChecklistSummary.preDone}</strong>/{filteredChecklistSummary.total}
+                {' · '}
+                Post-op <strong className="text-emerald-700">{filteredChecklistSummary.postDone}</strong>/{filteredChecklistSummary.postTarget}
+                {filteredChecklistSummary.postTarget > 0
+                  ? ` (${Math.round(filteredChecklistSummary.postPct)}%)`
+                  : ''}
               </span>
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-pblue-600 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                <input
-                  ref={searchInputRef}
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="พิมพ์เลข HN (ไม่ต้องใส่ 0 นำหน้าก็ได้), ชื่อผู้ป่วย หรือวันที่ เช่น 25/11/69..."
-                  className="w-full pl-8 pr-7 py-1.5 text-xs bg-white border border-pborder rounded-lg text-[#243040] placeholder:text-slate-400 focus:outline-none focus:border-pblue-400 focus:ring-2 focus:ring-pblue-200/50"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery('')}
-                    aria-label="ล้างคำค้นหา"
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-            </label>
-
-            {/* Date Field Scope */}
-            <label className="flex flex-col gap-1">
-              <span className="text-[11px] font-semibold text-slate-600">กรองตามวันที่</span>
-              <select
-                aria-label="ประเภทวันที่ที่ต้องการค้นหา"
-                value={dateField}
-                onChange={(e) =>
-                  setDateField(e.target.value as 'all' | 'operation' | 'visit' | 'post_op')
-                }
-                className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 focus:outline-none focus:border-blue-800"
-              >
-                <option value="all">ทุกวันที่ (ผ่าตัด / เยี่ยม / Lab)</option>
-                <option value="operation">วันที่ทำผ่าตัด</option>
-                <option value="visit">วันที่เยี่ยม Pre-op</option>
-                <option value="post_op">วันที่เยี่ยม Post-op</option>
-              </select>
-            </label>
-
-            {/* Single Date or Date Range Start */}
-            <label className="flex flex-col gap-1">
-              <span className="text-[11px] font-semibold text-slate-600">
-                {dateTo ? 'ตั้งแต่วันที่ (พ.ศ.)' : 'เลือกวันที่ (พ.ศ.)'}
-              </span>
-              <ThaiDateInput
-                ariaLabel="เลือกวันที่เริ่มต้นหรือวันที่ต้องการค้นหา (พ.ศ.)"
-                value={dateFrom}
-                onChange={(next) => {
-                  setDateFrom(next);
-                  if (next) setDateScope('all');
-                }}
-                placeholder="วว/ดด/ปปปป"
-                className="w-36 bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-900 focus:outline-none focus:border-blue-800"
-              />
-            </label>
-
-            {/* Optional Range End */}
-            <label className="flex flex-col gap-1">
-              <span className="text-[11px] font-medium text-slate-500">
-                ถึงวันที่ (พ.ศ., ไม่บังคับ)
-              </span>
-              <ThaiDateInput
-                ariaLabel="เลือกวันที่สิ้นสุด (พ.ศ.)"
-                value={dateTo}
-                onChange={(next) => {
-                  setDateTo(next);
-                  if (next) setDateScope('all');
-                }}
-                placeholder="วว/ดด/ปปปป"
-                className="w-36 bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-900 focus:outline-none focus:border-blue-800"
-              />
-            </label>
-
-            {/* Quick Date Scope Segmented Filter */}
-            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-              {(
-                [
-                  { key: 'all', label: 'ทั้งหมด' },
-                  { key: 'upcoming', label: 'กำลังจะถึง' },
-                  { key: 'today', label: 'วันนี้' },
-                  { key: 'tomorrow', label: 'พรุ่งนี้' },
-                  { key: 'past', label: 'ย้อนหลัง' },
-                ] as const
-              ).map((scope) => (
-                <button
-                  key={scope.key}
-                  type="button"
-                  onClick={() => {
-                    setDateScope(scope.key);
-                    if (scope.key !== 'all') {
-                      setDateFrom('');
-                      setDateTo('');
-                    }
-                  }}
-                  className={`px-2 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                    dateScope === scope.key
-                      ? 'bg-white text-slate-900 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {scope.label}
-                </button>
-              ))}
-            </div>
-
-            {hasActiveSearchOrFilter && (
-              <button
-                type="button"
-                onClick={resetAllFilters}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                ล้างค้นหา
-              </button>
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={() =>
                 setSortMode((prev) => (prev === 'ward_name' ? 'op_ward_desc' : 'ward_name'))
               }
               title="สลับระหว่างแยกตามวันผ่าตัด→หอผู้ป่วย หรือรวมทุกวันแยกตามหอผู้ป่วย"
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
                 sortMode === 'ward_name'
                   ? 'bg-emerald-700 text-white border-emerald-700 hover:bg-emerald-800'
                   : 'text-slate-700 bg-white border-slate-300 hover:bg-slate-50'
               }`}
             >
               <Building2 className="w-3.5 h-3.5" />
-              {sortMode === 'ward_name' ? 'รวมทุกวันตามหอผู้ป่วย' : 'รวมทุกวันตามหอ'}
+              รวมตามหอ
             </button>
             <button
               type="button"
               onClick={() => void handlePrintChecklist()}
               disabled={filtered.length === 0}
               title="พิมพ์ใบเช็คลิสต์การเยี่ยม Pre-op / Post-op แยกตามหอผู้ป่วย (ขนาด A4)"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
             >
               <Printer className="w-3.5 h-3.5 text-emerald-700" />
-              พิมพ์เช็คลิสต์เยี่ยม
+              พิมพ์เช็คลิสต์
             </button>
             <button
               type="button"
               onClick={() => exportEvaluationsCsv(filtered)}
               disabled={filtered.length === 0}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
             >
               <Download className="w-3.5 h-3.5 text-blue-800" />
-              ส่งออก CSV
+              CSV
             </button>
-            {onCreateNewForDate && (
-              <button
-                type="button"
-                onClick={() => onCreateNewForDate(tomorrow)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
-              >
-                <Plus className="w-3.5 h-3.5 text-blue-800" />
-                เปิดฟอร์ม (ผ่าตัดพรุ่งนี้)
-              </button>
-            )}
             <button
               type="button"
               onClick={onCreateNew}
@@ -1339,70 +1130,175 @@ export function RegistryView({
           </div>
         </div>
 
-        {/* Row 2: Status / Case Type / Surgeon / Ward / OR Room / Sort */}
-        <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
+        {/* Row 1: Smart Search + Date Controls + Quick Date Scope */}
+        <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center gap-2">
+          <div className="relative flex-1 min-w-[220px]">
+            <Search className="w-3.5 h-3.5 text-pblue-600 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <input
+              ref={searchInputRef}
+              type="text"
+              aria-label="ค้นหาผู้ป่วยในทะเบียนผ่าตัด"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="ค้นหา HN, AN, ชื่อผู้ป่วย, วันที่ พ.ศ., แพทย์, หัตถการ..."
+              className="w-full pl-8 pr-7 py-1.5 text-xs bg-white border border-pborder rounded-lg text-[#243040] placeholder:text-slate-400 focus:outline-none focus:border-pblue-400 focus:ring-2 focus:ring-pblue-200/50"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="ล้างคำค้นหา"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
 
-            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto">
-              {(
-                [
-                  { key: 'ALL', label: 'ทั้งหมด' },
-                  { key: 'draft', label: 'ยังไม่เยี่ยม Pre-op' },
-                  { key: 'evaluated', label: 'Pre-op แล้ว' },
-                  { key: 'not_post_op', label: 'ยังไม่เยี่ยม Post-op' },
-                  { key: 'post_op_completed', label: 'Post-op แล้ว' },
-                  { key: 'both_done', label: 'ครบทั้งคู่' },
-                  { key: 'postponed', label: 'เลื่อนผ่าตัด' },
-                  { key: 'cancelled', label: 'ยกเลิกผ่าตัด' },
-                  { key: 'not_visited', label: 'ไม่ได้เยี่ยม' },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => setStatusFilter(tab.key)}
-                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                    statusFilter === tab.key
-                      ? 'bg-white text-slate-900 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
+          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg shrink-0">
+            {(
+              [
+                { key: 'all', label: 'ทั้งหมด' },
+                { key: 'upcoming', label: 'กำลังจะถึง' },
+                { key: 'today', label: `วันนี้ (${registryCounts.todayCount})` },
+                { key: 'tomorrow', label: `พรุ่งนี้ (${registryCounts.tomorrowCount})` },
+                { key: 'past', label: 'ย้อนหลัง' },
+              ] as const
+            ).map((scope) => (
+              <button
+                key={scope.key}
+                type="button"
+                onClick={() => {
+                  setDateScope(scope.key);
+                  if (scope.key !== 'all') {
+                    setDateFrom('');
+                    setDateTo('');
+                  }
+                }}
+                className={`px-2 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 tabular-nums ${
+                  dateScope === scope.key
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {scope.label}
+              </button>
+            ))}
+          </div>
 
+          <div className="flex flex-wrap items-center gap-1.5">
+            <select
+              aria-label="ประเภทวันที่ที่ต้องการค้นหา"
+              value={dateField}
+              onChange={(e) =>
+                setDateField(e.target.value as 'all' | 'operation' | 'visit' | 'post_op')
+              }
+              className="bg-white border border-slate-300 rounded-lg px-2 py-1.5 text-xs text-slate-900 focus:outline-none focus:border-blue-800"
+            >
+              <option value="all">ทุกวันที่</option>
+              <option value="operation">วันผ่าตัด</option>
+              <option value="visit">วันเยี่ยม Pre-op</option>
+              <option value="post_op">วันเยี่ยม Post-op</option>
+            </select>
+
+            <ThaiDateInput
+              ariaLabel="เลือกวันที่เริ่มต้นหรือวันที่ต้องการค้นหา (พ.ศ.)"
+              value={dateFrom}
+              onChange={(next) => {
+                setDateFrom(next);
+                if (next) setDateScope('all');
+              }}
+              placeholder="ตั้งแต่วันที่ (พ.ศ.)"
+              className="w-32 bg-white border border-slate-300 rounded-lg px-2 py-1.5 text-xs font-mono tabular-nums text-slate-900 focus:outline-none focus:border-blue-800"
+            />
+            <span className="text-xs text-slate-400">–</span>
+            <ThaiDateInput
+              ariaLabel="เลือกวันที่สิ้นสุด (พ.ศ.)"
+              value={dateTo}
+              onChange={(next) => {
+                setDateTo(next);
+                if (next) setDateScope('all');
+              }}
+              placeholder="ถึงวันที่"
+              className="w-28 bg-white border border-slate-300 rounded-lg px-2 py-1.5 text-xs font-mono tabular-nums text-slate-900 focus:outline-none focus:border-blue-800"
+            />
+          </div>
+
+          {hasActiveSearchOrFilter && (
+            <button
+              type="button"
+              onClick={resetAllFilters}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              ล้างตัวกรอง
+            </button>
+          )}
+        </div>
+
+        {/* Row 2: Single Unified Status Filter Tabs + Compact Dropdowns */}
+        <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto max-w-full">
+            {(
+              [
+                { key: 'ALL', label: `ทั้งหมด (${registryCounts.total})` },
+                { key: 'draft', label: `ยังไม่เยี่ยม Pre (${registryCounts.draft})` },
+                { key: 'evaluated', label: `Pre แล้ว (${registryCounts.preOpDone})` },
+                { key: 'not_post_op', label: `ยังไม่เยี่ยม Post (${registryCounts.notPostOp})` },
+                { key: 'post_op_completed', label: `Post แล้ว (${registryCounts.postOpDone})` },
+                { key: 'both_done', label: `ครบทั้งคู่ (${registryCounts.bothDone})` },
+                { key: 'postponed', label: `เลื่อน (${registryCounts.postponed})` },
+                { key: 'cancelled', label: `ยกเลิก (${registryCounts.cancelled})` },
+                { key: 'not_visited', label: `ไม่ได้เยี่ยม (${registryCounts.notVisited})` },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setStatusFilter(tab.key)}
+                className={`px-2 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 tabular-nums ${
+                  statusFilter === tab.key
+                    ? 'bg-white text-slate-900 shadow-sm font-semibold'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
             <select
               aria-label="ประเภทตารางผ่าตัด"
               value={scheduleFilter}
               onChange={(e) => setScheduleFilter(e.target.value as 'ALL' | 'elective' | 'emergency')}
-              className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 focus:outline-none focus:border-blue-800"
+              className="bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs text-slate-900 focus:outline-none focus:border-blue-800"
             >
-              <option value="ALL">ทุกประเภทเคส</option>
-              <option value="elective">เฉพาะ Elective</option>
-              <option value="emergency">เฉพาะ Emergency</option>
+              <option value="ALL">ทุกประเภท</option>
+              <option value="elective">Elective</option>
+              <option value="emergency">Emergency</option>
             </select>
 
             <select
               aria-label="กรองตามแพทย์ผ่าตัด"
               value={surgeonFilter}
               onChange={(e) => setSurgeonFilter(e.target.value)}
-              className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 focus:outline-none focus:border-blue-800"
+              className="bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs text-slate-900 focus:outline-none focus:border-blue-800 max-w-[140px]"
             >
-              <option value="ALL">ทุกแพทย์ผ่าตัด</option>
+              <option value="ALL">ทุกแพทย์</option>
               {availableSurgeons.map((s) => (
                 <option key={s} value={s}>
                   {s}
                 </option>
               ))}
-              <option value="__NONE__">ยังไม่ระบุแพทย์</option>
+              <option value="__NONE__">ไม่ระบุแพทย์</option>
             </select>
 
             <select
               aria-label="กรองตามหอผู้ป่วย"
               value={wardFilter}
               onChange={(e) => setWardFilter(e.target.value)}
-              className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 focus:outline-none focus:border-blue-800"
+              className="bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs text-slate-900 focus:outline-none focus:border-blue-800 max-w-[130px]"
             >
               <option value="ALL">ทุกหอผู้ป่วย</option>
               {availableWards.map((w) => (
@@ -1416,9 +1312,9 @@ export function RegistryView({
               aria-label="กรองห้องผ่าตัด"
               value={roomFilter}
               onChange={(e) => setRoomFilter(e.target.value)}
-              className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 focus:outline-none focus:border-blue-800"
+              className="bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs text-slate-900 focus:outline-none focus:border-blue-800"
             >
-              <option value="ALL">ทุกห้อง OR</option>
+              <option value="ALL">ทุก OR</option>
               {availableOrRooms.map((room) => (
                 <option key={room} value={room}>
                   {room}
@@ -1430,41 +1326,24 @@ export function RegistryView({
               aria-label="จัดกลุ่มและเรียงลำดับข้อมูล"
               value={sortMode}
               onChange={(e) => setSortMode(e.target.value as SortGroupMode)}
-              className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 focus:outline-none focus:border-blue-800"
+              className="bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs text-slate-900 focus:outline-none focus:border-blue-800 max-w-[190px]"
             >
-              <option value="op_ward_desc">วันผ่าตัด → หอผู้ป่วยเดียวกันอยู่ด้วยกัน (ล่าสุด → เก่า)</option>
-              <option value="op_ward_asc">วันผ่าตัด → หอผู้ป่วยเดียวกันอยู่ด้วยกัน (ใกล้ → ไกล)</option>
-              <option value="ward_name">รวมทุกวัน → แยกตามหอผู้ป่วย</option>
-              <option value="op_or_asc">วันผ่าตัด → ห้อง OR (ใกล้ → ไกล)</option>
-              <option value="op_surgeon_desc">วันผ่าตัด → แพทย์ผ่าตัด (ล่าสุด → เก่า)</option>
-              <option value="op_surgeon_asc">วันผ่าตัด → แพทย์ผ่าตัด (ใกล้ → ไกล)</option>
-              <option value="op_desc">วันผ่าตัด (ล่าสุด → เก่า · ไม่แยกกลุ่ม)</option>
-              <option value="updated">เรียงตามแก้ไขล่าสุด</option>
+              <option value="op_ward_desc">วันผ่าตัด → หอ (ล่าสุด→เก่า)</option>
+              <option value="op_ward_asc">วันผ่าตัด → หอ (ใกล้→ไกล)</option>
+              <option value="ward_name">รวมทุกวัน → แยกตามหอ</option>
+              <option value="op_or_asc">วันผ่าตัด → ห้อง OR</option>
+              <option value="op_surgeon_desc">วันผ่าตัด → แพทย์ (ล่าสุด→เก่า)</option>
+              <option value="op_surgeon_asc">วันผ่าตัด → แพทย์ (ใกล้→ไกล)</option>
+              <option value="op_desc">วันผ่าตัด (ไม่แยกกลุ่ม)</option>
+              <option value="updated">แก้ไขล่าสุด</option>
             </select>
-          </div>
 
-          <div className="text-xs font-mono tabular-nums text-slate-500 whitespace-nowrap">
-            พบ <strong className="text-slate-900">{filtered.length}</strong> จาก {records.length} รายการ
+            <span className="text-xs font-mono tabular-nums text-slate-500 whitespace-nowrap pl-1">
+              {filtered.length}/{records.length}
+            </span>
           </div>
         </div>
       </div>
-
-      {/* Active Filter Notice so user always knows all saved records are still in Registry */}
-      {hasActiveSearchOrFilter && filtered.length < records.length && (
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900">
-          <span>
-            กำลังกรองแสดง <strong>{filtered.length}</strong> จากใบเยี่ยมที่บันทึกไว้ทั้งหมด{' '}
-            <strong>{records.length}</strong> รายในทะเบียนผ่าตัด
-          </span>
-          <button
-            type="button"
-            onClick={resetAllFilters}
-            className="font-semibold text-blue-800 hover:underline whitespace-nowrap"
-          >
-            แสดงทั้งหมด ({records.length} ราย)
-          </button>
-        </div>
-      )}
 
       {/* Unified Surgery Folder & Registry Table */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -1513,16 +1392,10 @@ export function RegistryView({
                   </th>
                   <th className="py-2.5 px-2 font-semibold whitespace-nowrap">ASA / Plan</th>
                   <th
-                    className="py-2.5 px-2 font-semibold whitespace-nowrap text-center"
-                    title="ความสมบูรณ์ของแบบฟอร์ม (%)"
-                  >
-                    สมบูรณ์
-                  </th>
-                  <th
                     className="py-2.5 px-2 font-semibold whitespace-nowrap"
                     title="รวมเวลาระงับความรู้สึก (ชั่วโมง · นาที)"
                   >
-                    เวลาระงับฯ (ชม./น.)
+                    เวลาระงับฯ
                   </th>
                   <th className="sticky right-0 z-30 bg-slate-50 py-2.5 px-2.5 font-semibold whitespace-nowrap text-right shadow-[-1px_0_0_0_#e2e8f0]">
                     จัดการ
@@ -1846,39 +1719,7 @@ export function RegistryView({
                           )}
                         </td>
 
-                        {/* 8. Form Completeness % (single line) */}
-                        <td className="py-2 px-2 text-center whitespace-nowrap align-middle">
-                          <div
-                            className="inline-flex items-center gap-1"
-                            title={`ความสมบูรณ์ของแบบฟอร์ม ${summary.completenessPercent}% (คลิกที่แถวหรือปุ่มแก้ไขเพื่อกรอกข้อมูลเพิ่ม)`}
-                          >
-                            <div className="w-9 h-1.5 bg-slate-100 border border-slate-200/80 rounded-full overflow-hidden">
-                              <div
-                                className={`h-full rounded-full ${
-                                  summary.completenessPercent >= 90
-                                    ? 'bg-emerald-500'
-                                    : summary.completenessPercent >= 60
-                                      ? 'bg-pblue-500'
-                                      : 'bg-amber-400'
-                                }`}
-                                style={{ width: `${summary.completenessPercent}%` }}
-                              />
-                            </div>
-                            <span
-                              className={`font-mono tabular-nums text-[11px] font-semibold w-8 text-right ${
-                                summary.completenessPercent >= 90
-                                  ? 'text-emerald-700'
-                                  : summary.completenessPercent >= 60
-                                    ? 'text-pblue-800'
-                                    : 'text-amber-800'
-                              }`}
-                            >
-                              {summary.completenessPercent}%
-                            </span>
-                          </div>
-                        </td>
-
-                        {/* 9. Total Anesthesia Duration (single line) */}
+                        {/* 8. Total Anesthesia Duration (single line) */}
                         <td className="py-1.5 px-2 whitespace-nowrap align-middle">
                           <AnesthesiaDurationCell
                             record={r}
@@ -1940,7 +1781,7 @@ export function RegistryView({
                     return groupedByWard.map((wGrp) => (
                       <React.Fragment key={wGrp.wardKey}>
                         <tr className="bg-emerald-50/70 border-t border-emerald-200">
-                          <td colSpan={10} className="py-1.5 px-3.5">
+                          <td colSpan={9} className="py-1.5 px-3.5">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex items-center gap-2 text-xs">
                                 <Building2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
@@ -1995,12 +1836,11 @@ export function RegistryView({
                     const preDoneInGroup = activeInGroup.filter((i) => isPreOpVisited(i)).length;
                     const postDoneInGroup = activeInGroup.filter((i) => isPostOpVisited(i)).length;
                     const postTargetInGroup = activeInGroup.filter((i) => isPostOpEligible(i, today)).length;
-                    const postExcludedInGroup = activeInGroup.length - postTargetInGroup;
 
                     return (
                       <React.Fragment key={group.date}>
                         <tr className="bg-slate-100/90 border-t-2 border-slate-200">
-                          <td colSpan={10} className="py-2 px-3.5">
+                          <td colSpan={9} className="py-2 px-3.5">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex flex-wrap items-center gap-2 text-xs">
                                 <Calendar className="w-3.5 h-3.5 text-blue-800 shrink-0" />
@@ -2032,7 +1872,7 @@ export function RegistryView({
                                         : 'text-amber-800 font-semibold'
                                     }
                                   >
-                                    Pre-op {preDoneInGroup}/{activeInGroup.length}
+                                    Pre {preDoneInGroup}/{activeInGroup.length}
                                   </span>
                                   {' · '}
                                   <span
@@ -2042,8 +1882,7 @@ export function RegistryView({
                                         : 'text-slate-700 font-semibold'
                                     }
                                   >
-                                    Post-op {postDoneInGroup}/{postTargetInGroup}
-                                    {postExcludedInGroup > 0 ? ` (ไม่นับเลื่อน/รอผ่าตัด ${postExcludedInGroup})` : ''}
+                                    Post {postDoneInGroup}/{postTargetInGroup}
                                   </span>
                                   {cancelledInGroup > 0 && (
                                     <span className="text-rose-700 font-semibold">
@@ -2091,7 +1930,7 @@ export function RegistryView({
                               return (
                                 <React.Fragment key={`${group.date}__ward__${wGrp.ward}`}>
                                   <tr className="bg-emerald-50/45 border-t border-emerald-100">
-                                    <td colSpan={10} className="py-1 px-3.5">
+                                    <td colSpan={9} className="py-1 px-3.5">
                                       <div className="flex items-center justify-between gap-2 text-[11px]">
                                         <div className="flex items-center gap-1.5">
                                           <Building2 className="w-3 h-3 text-emerald-700 shrink-0" />
@@ -2141,7 +1980,7 @@ export function RegistryView({
                               return (
                                 <React.Fragment key={`${group.date}__${sGrp.surgeon}`}>
                                   <tr className="bg-slate-50/70 border-t border-slate-200/80">
-                                    <td colSpan={10} className="py-1.5 px-4">
+                                    <td colSpan={9} className="py-1.5 px-4">
                                       <div className="flex flex-wrap items-center justify-between gap-2">
                                         <div className="flex flex-wrap items-center gap-1.5 text-xs">
                                           <UserRound className="w-3.5 h-3.5 text-blue-800 shrink-0" />

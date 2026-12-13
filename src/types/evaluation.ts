@@ -2191,9 +2191,10 @@ export function hydrateEvaluationRecord(
       history: {
         ...base.formData.history,
         ...rawHist,
-        otherUnderlying: Array.isArray(rawHist.otherUnderlying)
-          ? rawHist.otherUnderlying
-          : base.formData.history.otherUnderlying,
+        otherUnderlying:
+          Array.isArray(rawHist.otherUnderlying) && rawHist.otherUnderlying.length > 0
+            ? rawHist.otherUnderlying
+            : base.formData.history.otherUnderlying,
         previousOps: normalizeSlotLines(
           rawHist.previousOps,
           2,
@@ -2281,18 +2282,24 @@ export function hydrateEvaluationRecord(
               t === 'other',
           )
         : [],
-      problemList: Array.isArray(rawFd.problemList)
-        ? rawFd.problemList
-        : base.formData.problemList,
+      problemList: normalizeSlotLines(
+        rawFd.problemList,
+        6,
+        12,
+        base.formData.problemList,
+      ),
       anestheticPlan: {
         ...base.formData.anestheticPlan,
         ...rawAp,
         gaMethods: Array.isArray(rawAp.gaMethods) ? rawAp.gaMethods : [],
         raMethods: Array.isArray(rawAp.raMethods) ? rawAp.raMethods : [],
       },
-      preparationOrders: Array.isArray(rawFd.preparationOrders)
-        ? rawFd.preparationOrders
-        : base.formData.preparationOrders,
+      preparationOrders: normalizeSlotLines(
+        rawFd.preparationOrders,
+        4,
+        12,
+        base.formData.preparationOrders,
+      ),
       postAnesthesia: {
         ...base.formData.postAnesthesia,
         ...rawPa,
@@ -3356,6 +3363,205 @@ export function sanitizeEvaluationForFirestore(
       })(),
     },
   };
+}
+
+function stripDefaultObjectEntries(
+  source: Record<string, unknown>,
+  defaultValueByKey: Record<string, unknown> = {},
+  alwaysKeepKeys: ReadonlySet<string> = new Set(),
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(source)) {
+    if (alwaysKeepKeys.has(key)) {
+      out[key] = val;
+      continue;
+    }
+    if (val === undefined || val === null || val === false || val === '') continue;
+    if (Array.isArray(val) && val.length === 0) continue;
+    if (key in defaultValueByKey && val === defaultValueByKey[key]) continue;
+    out[key] = val;
+  }
+  return out;
+}
+
+function trimTrailingEmptyStrings(arr: string[]): string[] {
+  const out = [...arr];
+  while (out.length > 0 && !out[out.length - 1].trim()) {
+    out.pop();
+  }
+  return out;
+}
+
+const HISTORY_DEFAULTS_FOR_COMPACT: Record<string, unknown> = {
+  allergyStatus: 'none',
+  underlyingStatus: 'none',
+  drinkingStatus: 'none',
+  drinkingDurationUnit: 'years',
+  drinkingQuitUnit: 'years',
+  smokingStatus: 'none',
+  smokingDurationUnit: 'years',
+  smokingQuitUnit: 'years',
+  drugAddictionStatus: 'none',
+  drugAddictionDurationUnit: 'years',
+  drugAddictionQuitUnit: 'years',
+};
+
+const PHYSICAL_EXAM_DEFAULTS_FOR_COMPACT: Record<string, unknown> = {
+  expectedDifficultAirway: 'none',
+};
+
+const POST_ANESTHESIA_DEFAULTS_FOR_COMPACT: Record<string, unknown> = {
+  complicationStatus: 'none',
+};
+
+export interface CompactedEvaluationPayload
+  extends Omit<PreAnestheticEvaluation, 'formData'> {
+  formData: Record<string, unknown>;
+}
+
+/**
+ * Compacts a sanitized evaluation record for Firestore storage & localStorage cache
+ * by omitting empty/default fields inside formData nested maps while preserving
+ * all required Firestore schema keys and 100% lossless round-trip hydration.
+ */
+export function compactEvaluationForFirestore(
+  evalRecord: PreAnestheticEvaluation,
+  ownerId?: string,
+): CompactedEvaluationPayload {
+  const s = sanitizeEvaluationForFirestore(
+    evalRecord,
+    ownerId ?? evalRecord.ownerId ?? 'local',
+  );
+  const fd = s.formData;
+
+  const trimmedOtherUnderlying = trimTrailingEmptyStrings(fd.history.otherUnderlying);
+  const trimmedPreviousOps = trimTrailingEmptyStrings(fd.history.previousOps);
+  const compactHistory = stripDefaultObjectEntries(
+    {
+      ...fd.history,
+      otherUnderlying: trimmedOtherUnderlying,
+      previousOps: trimmedPreviousOps,
+    },
+    HISTORY_DEFAULTS_FOR_COMPACT,
+  );
+
+  const compactOxygen = stripDefaultObjectEntries(
+    fd.physicalExam.oxygenSupport as unknown as Record<string, unknown>,
+  );
+  const compactPhysicalExam = stripDefaultObjectEntries({
+    ...fd.physicalExam,
+    oxygenSupport: Object.keys(compactOxygen).length > 0 ? compactOxygen : undefined,
+  }, PHYSICAL_EXAM_DEFAULTS_FOR_COMPACT);
+
+  const compactInvestigation = stripDefaultObjectEntries(
+    fd.investigation as unknown as Record<string, unknown>,
+  );
+
+  const labKeepKeys = fd.laboratory.labDate
+    ? new Set<string>(['cbcDate', 'chemDate'])
+    : new Set<string>();
+  const compactLaboratory = stripDefaultObjectEntries(
+    fd.laboratory as unknown as Record<string, unknown>,
+    {},
+    labKeepKeys,
+  );
+
+  const trimmedPremedItems = trimTrailingEmptyStrings(fd.premedication.items);
+  const compactPremedication = stripDefaultObjectEntries({
+    ...fd.premedication,
+    items: trimmedPremedItems,
+  });
+
+  const compactAnestheticPlan = stripDefaultObjectEntries(
+    fd.anestheticPlan as unknown as Record<string, unknown>,
+  );
+
+  const compactPostAnesthesia = stripDefaultObjectEntries(
+    fd.postAnesthesia as unknown as Record<string, unknown>,
+    POST_ANESTHESIA_DEFAULTS_FOR_COMPACT,
+  );
+
+  const compactFormData: Record<string, unknown> = {
+    history: compactHistory,
+    physicalExam: compactPhysicalExam,
+    investigation: compactInvestigation,
+    laboratory: compactLaboratory,
+    premedication: compactPremedication,
+    consult: fd.consult,
+    problemList: trimTrailingEmptyStrings(fd.problemList),
+    anestheticPlan: compactAnestheticPlan,
+    preparationOrders: trimTrailingEmptyStrings(fd.preparationOrders),
+    postAnesthesia: compactPostAnesthesia,
+  };
+
+  if (fd.consultTypes && fd.consultTypes.length > 0) {
+    compactFormData.consultTypes = fd.consultTypes;
+  }
+
+  const pc = fd.postOpComplication;
+  if (pc) {
+    const hasUniquePostOpCompData = Boolean(
+      pc.periOpComplications.length > 0 ||
+        pc.postOpComplications.length > 0 ||
+        pc.noneProblem ||
+        pc.noneProblemPeriOp ||
+        pc.noneProblemPostOp ||
+        pc.outcomes.length > 0 ||
+        pc.incidentTypes.length > 0 ||
+        pc.severityLevel ||
+        pc.administrationErrors.length > 0 ||
+        pc.remark ||
+        pc.difficultIntubationGrade ||
+        pc.painScoreDetail ||
+        pc.otherComplicationDetail ||
+        pc.periOpRecorder ||
+        pc.periOpDate ||
+        pc.periOpTime ||
+        pc.postOpTime,
+    );
+    if (hasUniquePostOpCompData) {
+      compactFormData.postOpComplication = stripDefaultObjectEntries(
+        pc as unknown as Record<string, unknown>,
+      );
+    }
+  }
+
+  const sp = fd.surgeryPostponement;
+  if (sp) {
+    const compactSp = stripDefaultObjectEntries(
+      sp as unknown as Record<string, unknown>,
+    );
+    if (Object.keys(compactSp).length > 0) {
+      compactFormData.surgeryPostponement = compactSp;
+    }
+  }
+
+  const nv = fd.preOpNotVisited;
+  if (nv) {
+    const compactNv = stripDefaultObjectEntries(
+      nv as unknown as Record<string, unknown>,
+    );
+    if (Object.keys(compactNv).length > 0) {
+      compactFormData.preOpNotVisited = compactNv;
+    }
+  }
+
+  return {
+    ...s,
+    formData: compactFormData,
+  };
+}
+
+export function estimateEvaluationPayloadBytes(payload: unknown): number {
+  try {
+    const json = JSON.stringify(payload);
+    if (typeof TextEncoder !== 'undefined') {
+      return new TextEncoder().encode(json).length;
+    }
+    return json.length;
+  } catch {
+    return 0;
+  }
 }
 
 export interface PostOpVisitCompleteness {

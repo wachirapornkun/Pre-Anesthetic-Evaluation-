@@ -9,7 +9,6 @@ import {
   Link2,
   Plus,
   RotateCcw,
-  Save,
   Trash2,
   X,
 } from 'lucide-react';
@@ -55,8 +54,6 @@ interface PostOpEvaluationFormProps {
   visitorOptions: string[];
   onUpdateVisitorOptions: (nextVisitors: string[]) => void;
   onGoToPreOp?: () => void;
-  onSave?: () => void;
-  isSaving?: boolean;
 }
 
 export function PostOpEvaluationForm({
@@ -69,10 +66,8 @@ export function PostOpEvaluationForm({
   visitorOptions,
   onUpdateVisitorOptions,
   onGoToPreOp,
-  onSave,
-  isSaving = false,
 }: PostOpEvaluationFormProps) {
-  const [isEditingPatientInfo, setIsEditingPatientInfo] = useState(true);
+  const [isEditingPatientInfo, setIsEditingPatientInfo] = useState(false);
   const [isManagingVisitors, setIsManagingVisitors] = useState(false);
   const [newVisitorName, setNewVisitorName] = useState('');
   const [editingVisitor, setEditingVisitor] = useState<{
@@ -444,18 +439,16 @@ export function PostOpEvaluationForm({
       onKeyDown={handleFormTabNavigation}
       className="bg-white border border-pborder rounded-xl overflow-hidden shadow-2xs"
     >
-      {/* Header matching Bangplee Hospital ANE-FM-006-01 */}
-      <div className="px-5 py-4 border-b border-pgreen-200/80 bg-gradient-to-r from-pgreen-50/85 via-white to-prose-50/70 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5">
-            <BphLogo className="w-11 h-11 shrink-0" />
+      {/* Compact Header matching Bangplee Hospital ANE-FM-006-01 */}
+      <div className="px-5 py-3 border-b border-pborder bg-slate-50/70 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <BphLogo className="w-8 h-8 shrink-0" />
             <div>
-              <h1 className="text-lg font-bold tracking-tight text-pgreen-800">
-                รายงาน Complication งานวิสัญญี โรงพยาบาลบางพลี
+              <h1 className="text-base font-bold tracking-tight text-pgreen-800 leading-tight">
+                Post-op Evaluation · รายงาน Complication งานวิสัญญี
               </h1>
-              <p className="text-xs text-slate-600">
-                Post-op Evaluation &amp; Post Anesthesia Evaluation · เอกสารหมายเลข ANE-FM-006-01
-              </p>
+              <p className="text-[11px] text-slate-500 font-mono">ANE-FM-006-01</p>
             </div>
           </div>
 
@@ -469,23 +462,22 @@ export function PostOpEvaluationForm({
               <button
                 type="button"
                 onClick={onGoToPreOp}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-pblue-800 bg-pblue-50 border border-pblue-200 rounded-lg hover:bg-pblue-100 transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-pblue-800 bg-white border border-pblue-200 rounded-lg hover:bg-pblue-50 transition-colors whitespace-nowrap"
               >
                 <ArrowLeft className="w-3.5 h-3.5 text-pblue-600" />
-                กลับหน้า Pre-op Evaluation
+                กลับหน้า Pre-op
               </button>
             )}
           </div>
         </div>
 
-        {/* Linked & Editable Patient Information (Same record as Pre-op Evaluation) */}
-        <div className="pt-3 border-t border-pborder space-y-2.5">
-          {/* Pre-op Patient Linker Bar */}
+        {/* Linked & Editable Patient Information */}
+        <div className="pt-2.5 border-t border-slate-200/80 space-y-2">
           {records.length > 0 && onSelectPatient && (
-            <div className="no-print flex flex-wrap items-center gap-2 bg-pblue-50/80 border border-pblue-200 rounded-lg px-3 py-2 text-xs">
+            <div className="no-print flex flex-wrap items-center gap-2 text-xs">
               <span className="inline-flex items-center gap-1.5 font-semibold text-pblue-800 whitespace-nowrap shrink-0">
                 <Link2 className="w-3.5 h-3.5 text-pblue-600" />
-                เชื่อมข้อมูลผู้ป่วยจาก Pre-op:
+                เลือกผู้ป่วย:
               </span>
               <select
                 aria-label="เลือกผู้ป่วยจากหน้า Pre-op เพื่อเชื่อมข้อมูล"
@@ -494,12 +486,12 @@ export function PostOpEvaluationForm({
                   const found = records.find((r) => r.id === e.target.value);
                   if (found) onSelectPatient(found);
                 }}
-                className="flex-1 min-w-[220px] max-w-xl bg-white border border-blue-300 rounded-md px-2.5 py-1 text-xs text-slate-900 focus:outline-none focus:border-blue-800"
+                className="flex-1 min-w-[220px] max-w-xl bg-white border border-slate-300 rounded-md px-2.5 py-1 text-xs text-slate-900 focus:outline-none focus:border-blue-800"
               >
                 <option value="">
                   {value.patientName.trim()
-                    ? `ผู้ป่วยปัจจุบัน (ยังไม่บันทึก): ${value.patientName} ${value.hn ? `· HN ${value.hn}` : ''}`
-                    : '-- เลือกผู้ป่วยจาก Pre-op เพื่อดึง ชื่อ · อายุ · HN · Operation --'}
+                    ? `ผู้ป่วยปัจจุบัน: ${value.patientName}${value.hn ? ` · HN ${value.hn}` : ''}`
+                    : '-- เลือกผู้ป่วยจาก Pre-op --'}
                 </option>
                 {records.map((rec) => (
                   <option key={rec.id} value={rec.id}>
@@ -511,9 +503,6 @@ export function PostOpEvaluationForm({
                   </option>
                 ))}
               </select>
-              <span className="text-[11px] text-blue-900/80">
-                ชื่อ · อายุ · เพศ · HN · Operation เชื่อมต่ออัตโนมัติกับ Pre-op
-              </span>
             </div>
           )}
 
@@ -577,30 +566,13 @@ export function PostOpEvaluationForm({
                 }`}
               >
                 <Edit2 className="w-3.5 h-3.5 text-pblue-600" />
-                {isEditingPatientInfo ? 'ซ่อนช่องแก้ไขข้อมูล' : 'แก้ไขข้อมูล'}
+                {isEditingPatientInfo ? 'ซ่อนช่องแก้ไข' : 'แก้ไขข้อมูลผู้ป่วย'}
               </button>
-              {onSave && (
-                <button
-                  type="button"
-                  onClick={onSave}
-                  disabled={isSaving}
-                  className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-white bg-pblue-600 hover:bg-pblue-700 disabled:opacity-60 rounded-md transition-colors whitespace-nowrap"
-                >
-                  <Save className="w-3.5 h-3.5" />
-                  {isSaving ? 'กำลังบันทึก...' : 'บันทึกข้อมูล'}
-                </button>
-              )}
             </div>
           </div>
 
           {isEditingPatientInfo && (
             <div className="no-print bg-white border border-slate-200 rounded-lg p-3 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-                <span className="font-semibold text-slate-700">
-                  แก้ไขข้อมูลผู้ป่วย (เชื่อมต่อข้อมูลชุดเดียวกับ Pre-op Evaluation)
-                </span>
-                <span>แก้ไขแล้วกดบันทึกข้อมูลเพื่ออัปเดตทั้งหน้า Pre-op และ Post-op</span>
-              </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5">
                 <label className="flex flex-col gap-1 lg:col-span-3">
                   <span className="text-[11px] font-medium text-slate-600">
@@ -1097,60 +1069,32 @@ export function PostOpEvaluationForm({
                 />
               </label>
             </div>
-
-            <div className="text-right text-[11px] text-slate-500 pt-0.5">
-              ANE-FM-006-01 อนุมัติใช้วันที่ 1 ก.พ.65
-            </div>
           </div>
         </div>
       </div>
 
-      {/* BOTTOM SECTION: Moved Post Anesthesia Evaluation */}
-      <div className="p-4 bg-gradient-to-br from-pgreen-50/55 via-white to-pblue-50/55 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* BOTTOM SECTION: Post Anesthesia Evaluation */}
+      <div className="p-4 bg-white space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2.5">
-            <div className="px-3 py-1 border border-pgreen-200 bg-pgreen-50 rounded-lg text-sm font-bold text-pgreen-800">
+            <h2 className="text-sm font-bold text-pgreen-800">
               Post Anesthesia Evaluation
-            </div>
+            </h2>
             {postOpCheck.isComplete ? (
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-pgreen-800">
-                <CheckCircle2 className="w-4 h-4 shrink-0 text-pgreen-600" />
-                เยี่ยมหลังผ่าตัดแล้ว (ลงข้อมูลครบถ้วน)
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-pgreen-800">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-pgreen-600" />
+                เยี่ยมแล้ว
               </span>
-            ) : (
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-pyellow-800">
-                <AlertTriangle className="w-4 h-4 shrink-0 text-pyellow-600" />
-                ยังไม่ได้เยี่ยมหลังผ่าตัด
-                {postOpCheck.hasAnyInput
-                  ? ` (ลงข้อมูลไม่ครบ ${postOpCheck.filledCount}/${postOpCheck.totalRequired})`
-                  : ''}
+            ) : postOpCheck.hasAnyInput ? (
+              <span className="inline-flex items-center gap-1 text-xs font-medium text-pyellow-800">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-pyellow-600" />
+                ขาด: {postOpCheck.missingFields.join(', ')}
               </span>
-            )}
+            ) : null}
           </div>
         </div>
 
-        {!postOpCheck.isComplete && (
-          <div className="px-3 py-2 rounded-lg border border-pyellow-200 bg-pyellow-50/85 text-xs text-pyellow-800">
-            {postOpCheck.hasAnyInput ? (
-              <span>
-                <strong>ยังลงข้อมูลการเยี่ยมหลังผ่าตัดไม่ครบ:</strong> ขาด{' '}
-                {postOpCheck.missingFields.join(', ')} — ระบบจะเปลี่ยนสถานะเป็น{' '}
-                <strong>เยี่ยมหลังผ่าตัดแล้ว</strong> เมื่อลง Complication และชื่อผู้เยี่ยมครบ
-              </span>
-            ) : (
-              <span>
-                ลงเฉพาะ <strong>Complication</strong> (เลือก No/Yes ด้านล่าง หรือติ๊กในตารางด้านบน)
-                และ <strong>ชื่อผู้เยี่ยม</strong> ก็ถือว่าเยี่ยมเคสแล้ว (BP, P, RR, T, SpO2, PS
-                และวันที่ ไม่บังคับกรอก)
-              </span>
-            )}
-          </div>
-        )}
-
-        <div className="space-y-1.5">
-          <div className="text-[11px] font-medium text-slate-500">
-            Vital signs &amp; Pain score (ไม่บังคับกรอก — เว้นว่างได้)
-          </div>
+        <div className="space-y-1">
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
             <label className="flex flex-col gap-0.5">
               <span className="text-[11px] text-slate-600">BP (mm Hg)</span>

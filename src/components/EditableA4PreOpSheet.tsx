@@ -1,11 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
-  FileEdit,
   Plus,
-  Printer,
   RefreshCw,
-  Save,
   Trash2,
 } from 'lucide-react';
 import {
@@ -87,10 +84,6 @@ export function EditableA4PreOpSheet({
   summarizerOptions,
   onSwitchToDetailedForm,
   onGoToPostOp,
-  onPrintPreOp,
-  onSave,
-  isSaving,
-  isSaved,
 }: EditableA4PreOpSheetProps) {
   const onChange = (next: PreAnestheticEvaluation) => {
     const syncedProblems = syncProblemListWithPatientData(value, next);
@@ -345,46 +338,6 @@ export function EditableA4PreOpSheet({
 
   return (
     <div className="space-y-3">
-      {/* Compact Utility Bar Above the Live Editable A4 Sheet */}
-      <div className="no-print max-w-[860px] mx-auto bg-white border border-pblue-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 shadow-2xs">
-        <div className="flex items-center gap-2 text-xs text-slate-700">
-          <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-pblue-100 text-pblue-800 font-bold text-[11px]">
-            เอกสารจริง (แก้ไขได้ทันที)
-          </span>
-          <span className="text-slate-600">
-            คลิกพิมพ์บนเส้นประหรือแตะตัวเลือก ○ / ☐ เพื่อแก้ไขได้โดยตรงบนหน้าเอกสาร
-          </span>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={onSwitchToDetailedForm}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap"
-          >
-            <FileEdit className="w-3.5 h-3.5 text-pblue-600" />
-            แบบฟอร์มกรอกละเอียด
-          </button>
-          <button
-            type="button"
-            onClick={onPrintPreOp}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-ppink-800 bg-ppink-50 border border-ppink-200 rounded-lg hover:bg-ppink-100 transition-colors whitespace-nowrap"
-          >
-            <Printer className="w-3.5 h-3.5 text-ppink-600" />
-            พิมพ์ A4
-          </button>
-          <button
-            type="button"
-            onClick={onSave}
-            disabled={isSaving}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-pblue-600 rounded-lg hover:bg-pblue-700 disabled:opacity-60 transition-colors whitespace-nowrap"
-          >
-            <Save className="w-3.5 h-3.5" />
-            {isSaving ? 'กำลังบันทึก...' : isSaved ? 'อัปเดตข้อมูล' : 'บันทึกข้อมูล'}
-          </button>
-        </div>
-      </div>
-
       {/* Datalists for Hospital Master Lists */}
       <datalist id="paper-ward-list">
         {wardOptions.map((w) => (

@@ -13,8 +13,10 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   getDocsFromServer,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
@@ -25,8 +27,12 @@ import {
 } from 'firebase/firestore';
 import {
   AlertCircle,
+  AlertTriangle,
   Calendar,
+  CalendarRange,
   CheckCircle2,
+  ChevronDown,
+  Database,
   Download,
   ExternalLink,
   FileCode2,
@@ -48,6 +54,7 @@ import { ClinicalSummaryBar } from './components/ClinicalSummaryBar';
 import { DashboardView } from './components/DashboardView';
 import { EditableA4PreOpSheet } from './components/EditableA4PreOpSheet';
 import { EmergencyShortPreOpForm } from './components/EmergencyShortPreOpForm';
+import { FirebaseCleanupModal } from './components/FirebaseCleanupModal';
 import { PostOpA4PrintSheet } from './components/PostOpA4PrintSheet';
 import { PostOpEvaluationForm } from './components/PostOpEvaluationForm';
 import { PreAnestheticForm } from './components/PreAnestheticForm';
@@ -78,6 +85,7 @@ import {
 } from './firebase';
 import {
   addDaysToIsoDate,
+  compactEvaluationForFirestore,
   compareByDateAndSurgeon,
   createEmptyEvaluation,
   DEFAULT_HT_ITEMS,
@@ -88,6 +96,7 @@ import {
   DEFAULT_SURGEON_LIST,
   DEFAULT_THYROID_ITEMS,
   DEFAULT_WARD_LIST,
+  estimateEvaluationPayloadBytes,
   formatThaiDateBE,
   formatThaiScheduleDate,
   generateEvaluationId,
@@ -109,6 +118,12 @@ import {
   ScheduleType,
 } from './types/evaluation';
 import { exportEvaluationJson, exportEvaluationsCsv, exportSingleHtmlReport } from './utils/exportReports';
+import {
+  canUserDeleteCloudRecord,
+  evaluateFirebaseCapacityStatus,
+  FirebaseCapacityLevel,
+  isFirebaseAdminEmail,
+} from './utils/firebaseAudit';
 import { handleFormTabNavigation } from './utils/formTabNavigation';
 import {
   attemptNativePrintSync,
@@ -141,6 +156,7 @@ const ACTIVE_DRAFT_DIRTY_STORAGE_KEY = 'bph_active_draft_dirty_v1';
 const UNSYNCED_LOCAL_IDS_STORAGE_KEY = 'bph_unsynced_local_ids_v1';
 const SYNCED_CLOUD_IDS_STORAGE_KEY = 'bph_synced_cloud_ids_v1';
 const SHARED_EVALUATION_STATUSES = ['draft', 'evaluated', 'post_op_completed', 'locked'] as const;
+export const CLOUD_EVALUATIONS_QUERY_LIMIT = 2500;
 
 function loadIdSetFromStorage(key: string): Set<string> {
   try {
@@ -323,8 +339,28 @@ export default function App() {
   const [isEmailVerified, setIsEmailVerified] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [isCleanupModalOpen, setIsCleanupModalOpen] = useState(false);
   const [isShareQrOpen, setIsShareQrOpen] = useState(false);
   const [isPrinterModalOpen, setIsPrinterModalOpen] = useState(false);
+  const [isToolsMenuOpen, setIsToolsMenuOpen] = useState(false);
+  const toolsMenuRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!isToolsMenuOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (toolsMenuRef.current && !toolsMenuRef.current.contains(e.target as Node)) {
+        setIsToolsMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsToolsMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isToolsMenuOpen]);
   const [printerSettings, setPrinterSettings] = useState<PrinterSettings>(() =>
     loadPrinterSettings(),
   );
@@ -343,12 +379,18 @@ export default function App() {
   const [allowOfflineBypass, setAllowOfflineBypass] = useState(false);
   const isVerifiedCloudUser = Boolean(user && isEmailVerified);
   const [cloudRecords, setCloudRecords] = useState<PreAnestheticEvaluation[]>([]);
+  const [cloudDocBytesById, setCloudDocBytesById] = useState<Record<string, number>>({});
   const [localRecords, setLocalRecords] = useState<PreAnestheticEvaluation[]>(() =>
     loadSavedLocalRecords(),
   );
   const [isLoadingRecords, setIsLoadingRecords] = useState(true);
   const [isPullingCloud, setIsPullingCloud] = useState(false);
   const [registryFocusNonce, setRegistryFocusNonce] = useState(0);
+  const [openDateRangeCleanupNonce, setOpenDateRangeCleanupNonce] = useState(0);
+  const [capacityAlertDismissedLevel, setCapacityAlertDismissedLevel] = useState<
+    Exclude<FirebaseCapacityLevel, 'ok'> | null
+  >(null);
+  const lastCapacityToastLevelRef = useRef<FirebaseCapacityLevel>('ok');
   const [currentForm, setCurrentForm] = useState<PreAnestheticEvaluation>(() =>
     loadActiveDraftOrEmpty(),
   );
@@ -560,10 +602,11 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Persist local evaluations to browser localStorage so saved pre-visit drafts survive refresh
+  // Persist compacted local evaluations to browser localStorage to minimize quota usage
   useEffect(() => {
     try {
-      localStorage.setItem(LOCAL_RECORDS_STORAGE_KEY, JSON.stringify(localRecords));
+      const compactList = localRecords.map((rec) => compactEvaluationForFirestore(rec));
+      localStorage.setItem(LOCAL_RECORDS_STORAGE_KEY, JSON.stringify(compactList));
     } catch {
       // ignore storage quota errors
     }
@@ -621,6 +664,7 @@ export default function App() {
         setIsEmailVerified(false);
         setAuthReady(true);
         setCloudRecords([]);
+        setCloudDocBytesById({});
         setCloudError(null);
         setRemoteUpdateCandidate(null);
         setIsLoadingRecords(false);
@@ -660,6 +704,7 @@ export default function App() {
           setIsAuthModalOpen(false);
         } else {
           setCloudRecords([]);
+          setCloudDocBytesById({});
           setCloudError(null);
           setRemoteUpdateCandidate(null);
           setIsLoadingRecords(false);
@@ -703,7 +748,8 @@ export default function App() {
     localRecordsRef.current = next;
     setLocalRecords(next);
     try {
-      localStorage.setItem(LOCAL_RECORDS_STORAGE_KEY, JSON.stringify(next));
+      const compactList = next.map((item) => compactEvaluationForFirestore(item));
+      localStorage.setItem(LOCAL_RECORDS_STORAGE_KEY, JSON.stringify(compactList));
     } catch {
       // ignore storage quota errors
     }
@@ -876,6 +922,7 @@ export default function App() {
     const q = query(
       collection(db, path),
       where('status', 'in', [...SHARED_EVALUATION_STATUSES]),
+      limit(CLOUD_EVALUATIONS_QUERY_LIMIT),
     );
 
     const unsubscribe = onSnapshot(
@@ -884,6 +931,7 @@ export default function App() {
       (snapshot) => {
         cloudRetryAttemptsRef.current = 0;
         const items: PreAnestheticEvaluation[] = [];
+        const rawBytesMap: Record<string, number> = {};
         const sampleIdsToDelete: string[] = [];
         snapshot.forEach((docSnap) => {
           try {
@@ -895,6 +943,9 @@ export default function App() {
               }
               return;
             }
+            if (docId) {
+              rawBytesMap[docId] = estimateEvaluationPayloadBytes(raw);
+            }
             const hydrated = hydrateEvaluationRecord(raw, docId, user.uid);
             if (hydrated && !deletedIdsRef.current.has(hydrated.id)) {
               items.push(hydrated);
@@ -904,6 +955,7 @@ export default function App() {
           }
         });
 
+        setCloudDocBytesById(rawBytesMap);
         applyCloudSnapshot(items, {
           fromServer: !snapshot.metadata.fromCache,
           hasPendingWrites: snapshot.metadata.hasPendingWrites,
@@ -958,18 +1010,19 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authReady, user, isEmailVerified, cloudRetryNonce]);
 
-  // Attach Firestore listener for customizable medication catalog when authenticated & verified
+  // Fetch customizable medication catalog once on sign-in (saves a persistent real-time listener)
   useEffect(() => {
     if (!authReady || !user || !isEmailVerified) {
       setHasCloudCatalog(false);
       return;
     }
 
+    let cancelled = false;
     const catalogPath = `medicationCatalogs/${user.uid}`;
     const catalogRef = doc(db, 'medicationCatalogs', user.uid);
-    const unsubscribe = onSnapshot(
-      catalogRef,
-      (docSnap) => {
+    getDoc(catalogRef)
+      .then((docSnap) => {
+        if (cancelled) return;
         if (docSnap.exists()) {
           setHasCloudCatalog(true);
           const data = docSnap.data();
@@ -1008,13 +1061,16 @@ export default function App() {
         } else {
           setHasCloudCatalog(false);
         }
-      },
-      (error) => {
-        logFirestoreError(error, OperationType.GET, catalogPath);
-      },
-    );
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          logFirestoreError(error, OperationType.GET, catalogPath);
+        }
+      });
 
-    return () => unsubscribe();
+    return () => {
+      cancelled = true;
+    };
   }, [authReady, user, isEmailVerified]);
 
   const handleUpdateMedicationGroups = async (nextGroups: MedicationGroup[]) => {
@@ -1058,18 +1114,19 @@ export default function App() {
     }
   };
 
-  // Attach Firestore listener for customizable ward catalog when authenticated
+  // Fetch customizable ward catalog once on sign-in
   useEffect(() => {
     if (!authReady || !user || !isEmailVerified) {
       setHasCloudWardCatalog(false);
       return;
     }
 
+    let cancelled = false;
     const wardCatalogPath = `wardCatalogs/${user.uid}`;
     const wardCatalogRef = doc(db, 'wardCatalogs', user.uid);
-    const unsubscribe = onSnapshot(
-      wardCatalogRef,
-      (docSnap) => {
+    getDoc(wardCatalogRef)
+      .then((docSnap) => {
+        if (cancelled) return;
         if (docSnap.exists()) {
           setHasCloudWardCatalog(true);
           const data = docSnap.data();
@@ -1083,13 +1140,16 @@ export default function App() {
         } else {
           setHasCloudWardCatalog(false);
         }
-      },
-      (error) => {
-        logFirestoreError(error, OperationType.GET, wardCatalogPath);
-      },
-    );
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          logFirestoreError(error, OperationType.GET, wardCatalogPath);
+        }
+      });
 
-    return () => unsubscribe();
+    return () => {
+      cancelled = true;
+    };
   }, [authReady, user, isEmailVerified]);
 
   const handleUpdateWardOptions = async (nextWards: string[]) => {
@@ -1134,18 +1194,19 @@ export default function App() {
     }
   };
 
-  // Attach Firestore listener for customizable surgeon catalog when authenticated
+  // Fetch customizable surgeon catalog once on sign-in
   useEffect(() => {
     if (!authReady || !user || !isEmailVerified) {
       setHasCloudSurgeonCatalog(false);
       return;
     }
 
+    let cancelled = false;
     const surgeonCatalogPath = `surgeonCatalogs/${user.uid}`;
     const surgeonCatalogRef = doc(db, 'surgeonCatalogs', user.uid);
-    const unsubscribe = onSnapshot(
-      surgeonCatalogRef,
-      (docSnap) => {
+    getDoc(surgeonCatalogRef)
+      .then((docSnap) => {
+        if (cancelled) return;
         if (docSnap.exists()) {
           setHasCloudSurgeonCatalog(true);
           const data = docSnap.data();
@@ -1159,13 +1220,16 @@ export default function App() {
         } else {
           setHasCloudSurgeonCatalog(false);
         }
-      },
-      (error) => {
-        logFirestoreError(error, OperationType.GET, surgeonCatalogPath);
-      },
-    );
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          logFirestoreError(error, OperationType.GET, surgeonCatalogPath);
+        }
+      });
 
-    return () => unsubscribe();
+    return () => {
+      cancelled = true;
+    };
   }, [authReady, user, isEmailVerified]);
 
   const handleUpdateSurgeonOptions = async (nextSurgeons: string[]) => {
@@ -1210,18 +1274,19 @@ export default function App() {
     }
   };
 
-  // Attach Firestore listener for customizable oxygen presets catalog when authenticated
+  // Fetch customizable oxygen presets catalog once on sign-in
   useEffect(() => {
     if (!authReady || !user || !isEmailVerified) {
       setHasCloudOxygenCatalog(false);
       return;
     }
 
+    let cancelled = false;
     const oxygenCatalogPath = `oxygenCatalogs/${user.uid}`;
     const oxygenCatalogRef = doc(db, 'oxygenCatalogs', user.uid);
-    const unsubscribe = onSnapshot(
-      oxygenCatalogRef,
-      (docSnap) => {
+    getDoc(oxygenCatalogRef)
+      .then((docSnap) => {
+        if (cancelled) return;
         if (docSnap.exists()) {
           setHasCloudOxygenCatalog(true);
           const data = docSnap.data();
@@ -1235,13 +1300,16 @@ export default function App() {
         } else {
           setHasCloudOxygenCatalog(false);
         }
-      },
-      (error) => {
-        logFirestoreError(error, OperationType.GET, oxygenCatalogPath);
-      },
-    );
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          logFirestoreError(error, OperationType.GET, oxygenCatalogPath);
+        }
+      });
 
-    return () => unsubscribe();
+    return () => {
+      cancelled = true;
+    };
   }, [authReady, user, isEmailVerified]);
 
   const handleUpdateOxygenPresets = async (nextPresets: string[]) => {
@@ -1286,18 +1354,19 @@ export default function App() {
     }
   };
 
-  // Attach Firestore listener for customizable summarizer catalog when authenticated
+  // Fetch customizable summarizer catalog once on sign-in
   useEffect(() => {
     if (!authReady || !user || !isEmailVerified) {
       setHasCloudSummarizerCatalog(false);
       return;
     }
 
+    let cancelled = false;
     const summarizerCatalogPath = `summarizerCatalogs/${user.uid}`;
     const summarizerCatalogRef = doc(db, 'summarizerCatalogs', user.uid);
-    const unsubscribe = onSnapshot(
-      summarizerCatalogRef,
-      (docSnap) => {
+    getDoc(summarizerCatalogRef)
+      .then((docSnap) => {
+        if (cancelled) return;
         if (docSnap.exists()) {
           setHasCloudSummarizerCatalog(true);
           const data = docSnap.data();
@@ -1311,13 +1380,16 @@ export default function App() {
         } else {
           setHasCloudSummarizerCatalog(false);
         }
-      },
-      (error) => {
-        logFirestoreError(error, OperationType.GET, summarizerCatalogPath);
-      },
-    );
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          logFirestoreError(error, OperationType.GET, summarizerCatalogPath);
+        }
+      });
 
-    return () => unsubscribe();
+    return () => {
+      cancelled = true;
+    };
   }, [authReady, user, isEmailVerified]);
 
   const handleUpdateSummarizerOptions = async (nextSummarizers: string[]) => {
@@ -1362,18 +1434,19 @@ export default function App() {
     }
   };
 
-  // Attach Firestore listener for customizable visitor catalog when authenticated
+  // Fetch customizable visitor catalog once on sign-in
   useEffect(() => {
     if (!authReady || !user || !isEmailVerified) {
       setHasCloudVisitorCatalog(false);
       return;
     }
 
+    let cancelled = false;
     const visitorCatalogPath = `visitorCatalogs/${user.uid}`;
     const visitorCatalogRef = doc(db, 'visitorCatalogs', user.uid);
-    const unsubscribe = onSnapshot(
-      visitorCatalogRef,
-      (docSnap) => {
+    getDoc(visitorCatalogRef)
+      .then((docSnap) => {
+        if (cancelled) return;
         if (docSnap.exists()) {
           setHasCloudVisitorCatalog(true);
           const data = docSnap.data();
@@ -1387,13 +1460,16 @@ export default function App() {
         } else {
           setHasCloudVisitorCatalog(false);
         }
-      },
-      (error) => {
-        logFirestoreError(error, OperationType.GET, visitorCatalogPath);
-      },
-    );
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          logFirestoreError(error, OperationType.GET, visitorCatalogPath);
+        }
+      });
 
-    return () => unsubscribe();
+    return () => {
+      cancelled = true;
+    };
   }, [authReady, user, isEmailVerified]);
 
   const handleUpdateVisitorOptions = async (nextVisitors: string[]) => {
@@ -1438,18 +1514,19 @@ export default function App() {
     }
   };
 
-  // Attach Firestore listener for customizable specialty catalog when authenticated
+  // Fetch customizable specialty catalog once on sign-in
   useEffect(() => {
     if (!authReady || !user || !isEmailVerified) {
       setHasCloudSpecialtyCatalog(false);
       return;
     }
 
+    let cancelled = false;
     const specialtyCatalogPath = `specialtyCatalogs/${user.uid}`;
     const specialtyCatalogRef = doc(db, 'specialtyCatalogs', user.uid);
-    const unsubscribe = onSnapshot(
-      specialtyCatalogRef,
-      (docSnap) => {
+    getDoc(specialtyCatalogRef)
+      .then((docSnap) => {
+        if (cancelled) return;
         if (docSnap.exists()) {
           setHasCloudSpecialtyCatalog(true);
           const data = docSnap.data();
@@ -1463,13 +1540,16 @@ export default function App() {
         } else {
           setHasCloudSpecialtyCatalog(false);
         }
-      },
-      (error) => {
-        logFirestoreError(error, OperationType.GET, specialtyCatalogPath);
-      },
-    );
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          logFirestoreError(error, OperationType.GET, specialtyCatalogPath);
+        }
+      });
 
-    return () => unsubscribe();
+    return () => {
+      cancelled = true;
+    };
   }, [authReady, user, isEmailVerified]);
 
   const handleUpdateSpecialtyOptions = async (nextSpecialties: string[]) => {
@@ -1598,6 +1678,41 @@ export default function App() {
   }, [isVerifiedCloudUser, isLoadingRecords, cloudRecords, localRecords, unsyncedLocalIdsVersion]);
   const savedIdSet = useMemo(() => new Set(records.map((r) => r.id)), [records]);
 
+  const firebaseCapacityStatus = useMemo(
+    () =>
+      evaluateFirebaseCapacityStatus({
+        cloudRecords,
+        cloudDocBytesById,
+        queryLimit: CLOUD_EVALUATIONS_QUERY_LIMIT,
+      }),
+    [cloudRecords, cloudDocBytesById],
+  );
+
+  useEffect(() => {
+    if (!isVerifiedCloudUser) {
+      lastCapacityToastLevelRef.current = 'ok';
+      return;
+    }
+    if (firebaseCapacityStatus.level === 'ok') {
+      lastCapacityToastLevelRef.current = 'ok';
+      setCapacityAlertDismissedLevel(null);
+      return;
+    }
+    if (
+      firebaseCapacityStatus.level === 'critical' &&
+      lastCapacityToastLevelRef.current !== 'critical'
+    ) {
+      lastCapacityToastLevelRef.current = 'critical';
+      showNotice(
+        'error',
+        `แจ้งเตือน: ฐานข้อมูล Firebase ใกล้เต็ม (${firebaseCapacityStatus.cloudCount.toLocaleString('th-TH')} / ${firebaseCapacityStatus.queryLimit.toLocaleString('th-TH')} รายการ) แนะนำให้สำรองข้อมูลและลบเคสเก่า`,
+      );
+    } else if (firebaseCapacityStatus.level === 'warning') {
+      lastCapacityToastLevelRef.current = 'warning';
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isVerifiedCloudUser, firebaseCapacityStatus.level, firebaseCapacityStatus.cloudCount]);
+
   const handleFormChange = (next: PreAnestheticEvaluation) => {
     const now = Date.now();
     lastUserEditAtRef.current = now;
@@ -1613,33 +1728,36 @@ export default function App() {
     setCurrentForm(next);
   };
 
-  const buildCloudUpdatePayload = (sanitized: PreAnestheticEvaluation) => ({
-    status: sanitized.status,
-    patientName: sanitized.patientName,
-    hn: sanitized.hn,
-    an: sanitized.an,
-    age: sanitized.age,
-    gender: sanitized.gender ?? '',
-    ward: sanitized.ward,
-    bed: sanitized.bed ?? '',
-    specialty: sanitized.specialty,
-    dateOfVisit: sanitized.dateOfVisit,
-    dateOfOperation: sanitized.dateOfOperation,
-    operationTime: sanitized.operationTime,
-    scheduleType: sanitized.scheduleType,
-    orRoom: sanitized.orRoom,
-    caseOrder: sanitized.caseOrder,
-    surgeon: sanitized.surgeon,
-    diagnosis: sanitized.diagnosis,
-    operation: sanitized.operation,
-    asaClass: sanitized.asaClass,
-    asaEmergency: sanitized.asaEmergency,
-    expectedDifficultAirway: sanitized.expectedDifficultAirway,
-    hasComplication: sanitized.hasComplication,
-    anesthesiaType: sanitized.anesthesiaType,
-    formData: sanitized.formData,
-    updatedAt: serverTimestamp(),
-  });
+  const buildCloudUpdatePayload = (sanitized: PreAnestheticEvaluation) => {
+    const compacted = compactEvaluationForFirestore(sanitized, sanitized.ownerId);
+    return {
+      status: compacted.status,
+      patientName: compacted.patientName,
+      hn: compacted.hn,
+      an: compacted.an,
+      age: compacted.age,
+      gender: compacted.gender ?? '',
+      ward: compacted.ward,
+      bed: compacted.bed ?? '',
+      specialty: compacted.specialty,
+      dateOfVisit: compacted.dateOfVisit,
+      dateOfOperation: compacted.dateOfOperation,
+      operationTime: compacted.operationTime,
+      scheduleType: compacted.scheduleType,
+      orRoom: compacted.orRoom,
+      caseOrder: compacted.caseOrder,
+      surgeon: compacted.surgeon,
+      diagnosis: compacted.diagnosis,
+      operation: compacted.operation,
+      asaClass: compacted.asaClass,
+      asaEmergency: compacted.asaEmergency,
+      expectedDifficultAirway: compacted.expectedDifficultAirway,
+      hasComplication: compacted.hasComplication,
+      anesthesiaType: compacted.anesthesiaType,
+      formData: compacted.formData,
+      updatedAt: serverTimestamp(),
+    };
+  };
 
   const upsertEvaluationToCloud = (
     sanitized: PreAnestheticEvaluation,
@@ -1661,8 +1779,9 @@ export default function App() {
           knownCloudIdsRef.current.has(docId) ||
           cloudRecords.some((r) => r.id === docId);
         const updatePayload = buildCloudUpdatePayload(sanitized);
+        const compactedForCreate = compactEvaluationForFirestore(sanitized, activeUid);
         const createPayload = {
-          ...sanitized,
+          ...compactedForCreate,
           ownerId: activeUid,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -1826,6 +1945,7 @@ export default function App() {
     const q = query(
       collection(db, path),
       where('status', 'in', [...SHARED_EVALUATION_STATUSES]),
+      limit(CLOUD_EVALUATIONS_QUERY_LIMIT),
     );
     try {
       let snapshot;
@@ -1837,12 +1957,16 @@ export default function App() {
         fromServer = !snapshot.metadata.fromCache;
       }
       const items: PreAnestheticEvaluation[] = [];
+      const rawBytesMap: Record<string, number> = {};
       snapshot.forEach((docSnap) => {
         try {
           const raw = docSnap.data() as PreAnestheticEvaluation;
           const docId = docSnap.id || raw?.id;
           if (isSampleEvaluationRecord({ id: docId, hn: raw?.hn ?? '', patientName: raw?.patientName ?? '' })) {
             return;
+          }
+          if (docId) {
+            rawBytesMap[docId] = estimateEvaluationPayloadBytes(raw);
           }
           const hydrated = hydrateEvaluationRecord(raw, docId, activeUser.uid);
           if (hydrated && !deletedIdsRef.current.has(hydrated.id)) {
@@ -1852,6 +1976,7 @@ export default function App() {
           // Skip malformed document without failing entire pull
         }
       });
+      setCloudDocBytesById(rawBytesMap);
       applyCloudSnapshot(items, { fromServer, hasPendingWrites: false });
       if (!options?.silent) {
         showNotice(
@@ -1884,7 +2009,7 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, authReady, user, isEmailVerified]);
 
-  // Recover real-time sync immediately when tab returns to foreground, window regains network, or page hides
+  // Flush pending writes on tab hide/network return; avoid duplicate full-collection reads when live onSnapshot is healthy
   useEffect(() => {
     if (!authReady || !user || !isEmailVerified) return;
 
@@ -1897,7 +2022,8 @@ export default function App() {
       if (document.visibilityState === 'visible') {
         const awayMs = lastHiddenAtRef.current ? Date.now() - lastHiddenAtRef.current : 0;
         const sinceLastPull = Date.now() - lastForegroundPullAtRef.current;
-        if (awayMs >= 15000 && sinceLastPull >= 5000) {
+        const needsRecoveryPull = Boolean(cloudError) || cloudRecordsRef.current.length === 0;
+        if (needsRecoveryPull && awayMs >= 15000 && sinceLastPull >= 15000) {
           lastForegroundPullAtRef.current = Date.now();
           void handlePullFromCloud(user, { silent: true });
         }
@@ -1909,7 +2035,6 @@ export default function App() {
       autoSyncedUidRef.current = null;
       lastForegroundPullAtRef.current = Date.now();
       setCloudRetryNonce((n) => n + 1);
-      void handlePullFromCloud(user, { silent: true });
     };
 
     const handlePageHide = () => {
@@ -1925,7 +2050,7 @@ export default function App() {
       window.removeEventListener('pagehide', handlePageHide);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authReady, user, isEmailVerified]);
+  }, [authReady, user, isEmailVerified, cloudError]);
 
   const handleImportJsonFile = async (file: File) => {
     try {
@@ -2023,7 +2148,6 @@ export default function App() {
     setCloudError(null);
     setCloudRetryNonce((n) => n + 1);
     showNotice('success', 'เข้าสู่ระบบสำเร็จ กำลังซิงค์ข้อมูลใบ Pre-op จาก Cloud...');
-    void handlePullFromCloud(latestUser, { silent: true });
   };
 
   const handleGoogleRedirectSignIn = async () => {
@@ -2551,6 +2675,186 @@ export default function App() {
     }
   };
 
+  const handleBatchDeleteRecords = async (
+    recordIds: string[],
+  ): Promise<{ deletedCount: number; skippedCount: number; errorCount: number }> => {
+    const uniqueIds = Array.from(new Set(recordIds)).filter(Boolean);
+    if (uniqueIds.length === 0) {
+      return { deletedCount: 0, skippedCount: 0, errorCount: 0 };
+    }
+
+    const activeUser = userRef.current;
+    const isAuthedCloud = Boolean(activeUser && isCloudAuthorizedUser(activeUser));
+    const cloudById = new Map(cloudRecordsRef.current.map((r) => [r.id, r]));
+
+    const deletedIds = new Set<string>();
+    let skippedCount = 0;
+    let errorCount = 0;
+
+    const cloudDeleteTargets: PreAnestheticEvaluation[] = [];
+    for (const id of uniqueIds) {
+      const cloudRec = cloudById.get(id);
+      const isInCloud = knownCloudIdsRef.current.has(id) || Boolean(cloudRec);
+      if (!isInCloud) {
+        deletedIds.add(id);
+        continue;
+      }
+      if (!isAuthedCloud || !activeUser) {
+        skippedCount += 1;
+        continue;
+      }
+      if (cloudRec && !canUserDeleteCloudRecord(cloudRec, activeUser.uid, activeUser.email)) {
+        skippedCount += 1;
+        continue;
+      }
+      if (cloudRec) {
+        cloudDeleteTargets.push(cloudRec);
+      } else {
+        // Known cloud ID missing from cloudRecordsRef — attempt single deleteDoc safely
+        try {
+          await deleteDoc(doc(db, 'evaluations', id));
+          deletedIds.add(id);
+        } catch (error) {
+          logFirestoreError(error, OperationType.DELETE, `evaluations/${id}`);
+          errorCount += 1;
+        }
+      }
+    }
+
+    // Batch delete up to 400 Cloud docs per writeBatch
+    for (let i = 0; i < cloudDeleteTargets.length; i += 400) {
+      const chunk = cloudDeleteTargets.slice(i, i + 400);
+      const batch = writeBatch(db);
+      chunk.forEach((rec) => {
+        batch.delete(doc(db, 'evaluations', rec.id));
+      });
+      try {
+        await batch.commit();
+        chunk.forEach((rec) => deletedIds.add(rec.id));
+      } catch {
+        // Fallback per-doc delete if any item in chunk failed rules/network
+        for (const rec of chunk) {
+          try {
+            await deleteDoc(doc(db, 'evaluations', rec.id));
+            deletedIds.add(rec.id);
+          } catch (err) {
+            logFirestoreError(err, OperationType.DELETE, `evaluations/${rec.id}`);
+            if (getFirestoreErrorCode(err) === 'permission-denied') {
+              skippedCount += 1;
+            } else {
+              errorCount += 1;
+            }
+          }
+        }
+      }
+    }
+
+    if (deletedIds.size > 0) {
+      deletedIds.forEach((id) => {
+        deletedIdsRef.current.add(id);
+        clearIdUnsynced(id);
+        knownCloudIdsRef.current.delete(id);
+        if (dirtyFormIdRef.current === id) {
+          dirtyFormIdRef.current = null;
+          firstDirtyAtRef.current = 0;
+          persistActiveDraftDirtyId(null);
+        }
+        if (pendingCloudSaveRef.current?.record.id === id) {
+          pendingCloudSaveRef.current = null;
+        }
+      });
+      persistSyncedCloudIds(knownCloudIdsRef.current);
+
+      setCloudRecords((prev) => prev.filter((r) => !deletedIds.has(r.id)));
+      setCloudDocBytesById((prev) => {
+        const next = { ...prev };
+        deletedIds.forEach((id) => delete next[id]);
+        return next;
+      });
+      setLocalRecords((prev) => {
+        const next = prev.filter((r) => !deletedIds.has(r.id));
+        localRecordsRef.current = next;
+        return next;
+      });
+      if (deletedIds.has(currentFormRef.current.id)) {
+        setRemoteUpdateCandidate(null);
+        persistActiveDraftDirtyId(null);
+        const empty = createEmptyEvaluation(isAuthedCloud && activeUser ? activeUser.uid : 'local');
+        currentFormRef.current = empty;
+        setCurrentForm(empty);
+      }
+      showNotice('success', `ลบข้อมูลเรียบร้อยแล้ว (${deletedIds.size} รายการ)`);
+    }
+
+    return {
+      deletedCount: deletedIds.size,
+      skippedCount,
+      errorCount,
+    };
+  };
+
+  const handleCompactCloudRecords = async (
+    recordIds: string[],
+  ): Promise<{ compactedCount: number; errorCount: number }> => {
+    const activeUser = userRef.current;
+    if (!activeUser || !isCloudAuthorizedUser(activeUser)) {
+      return { compactedCount: 0, errorCount: recordIds.length };
+    }
+    const isAdmin = isFirebaseAdminEmail(activeUser.email);
+    const cloudById = new Map(cloudRecordsRef.current.map((r) => [r.id, r]));
+    const targets: { sanitized: PreAnestheticEvaluation; compactBytes: number }[] = [];
+
+    for (const id of Array.from(new Set(recordIds))) {
+      const rec = cloudById.get(id);
+      if (!rec) continue;
+      if (rec.status === 'locked' && !isAdmin) continue;
+      if (!rec.patientName.trim()) continue;
+      const preservedOwner = resolvePreservedOwnerId(rec, activeUser.uid);
+      const sanitized = sanitizeEvaluationForFirestore(rec, preservedOwner);
+      const compactBytes = estimateEvaluationPayloadBytes(
+        compactEvaluationForFirestore(sanitized, preservedOwner),
+      );
+      targets.push({ sanitized, compactBytes });
+    }
+
+    let compactedCount = 0;
+    let errorCount = 0;
+    const updatedBytesMap: Record<string, number> = {};
+
+    for (let i = 0; i < targets.length; i += 200) {
+      const chunk = targets.slice(i, i + 200);
+      const batch = writeBatch(db);
+      chunk.forEach(({ sanitized }) => {
+        batch.update(doc(db, 'evaluations', sanitized.id), buildCloudUpdatePayload(sanitized));
+      });
+      try {
+        await batch.commit();
+        chunk.forEach(({ sanitized, compactBytes }) => {
+          compactedCount += 1;
+          updatedBytesMap[sanitized.id] = compactBytes;
+        });
+      } catch {
+        for (const { sanitized, compactBytes } of chunk) {
+          try {
+            await updateDoc(doc(db, 'evaluations', sanitized.id), buildCloudUpdatePayload(sanitized));
+            compactedCount += 1;
+            updatedBytesMap[sanitized.id] = compactBytes;
+          } catch (err) {
+            logFirestoreError(err, OperationType.UPDATE, `evaluations/${sanitized.id}`);
+            errorCount += 1;
+          }
+        }
+      }
+    }
+
+    if (compactedCount > 0) {
+      setCloudDocBytesById((prev) => ({ ...prev, ...updatedBytesMap }));
+      showNotice('success', `บีบอัดขนาดเอกสาร Cloud สำเร็จ ${compactedCount} รายการ`);
+    }
+
+    return { compactedCount, errorCount };
+  };
+
   const handleDuplicate = (record: PreAnestheticEvaluation) => {
     flushPendingCloudSave();
     const copy: PreAnestheticEvaluation = {
@@ -2896,114 +3200,117 @@ export default function App() {
       </header>
 
       {/* Secondary Workspace Toolbar (Below Header) */}
-      <div className="no-print bg-gradient-to-r from-pblue-50/85 via-white/90 to-ppink-50/75 border-b border-pborder px-6 py-2.5">
-        <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
-            <span className="font-semibold text-[#243040]">
+      <div className="no-print bg-white/95 border-b border-pborder px-4 sm:px-6 py-2">
+        <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600 min-w-0">
+            <span className="font-semibold text-[#243040] truncate max-w-[260px]">
               {currentForm.patientName.trim()
-                ? `${currentForm.patientName} (HN: ${currentForm.hn || '—'})`
+                ? `${currentForm.patientName} (HN ${currentForm.hn || '—'})`
                 : 'แบบฟอร์มใหม่ (ยังไม่บันทึก)'}
             </span>
-            <span aria-hidden="true">·</span>
-            <span className="font-mono tabular-nums text-pblue-800 font-medium">
-              วันผ่าตัด: {currentForm.dateOfOperation ? formatThaiDateBE(currentForm.dateOfOperation) : 'ยังไม่ระบุ'}
+            <span aria-hidden="true" className="text-slate-300">·</span>
+            <span className="font-mono tabular-nums text-pblue-800 font-medium whitespace-nowrap">
+              {currentForm.dateOfOperation ? formatThaiDateBE(currentForm.dateOfOperation) : 'ยังไม่ระบุวันผ่าตัด'}
             </span>
             {currentForm.surgeon?.trim() && (
               <>
-                <span aria-hidden="true">·</span>
-                <span className="text-slate-700">{currentForm.surgeon.trim()}</span>
+                <span aria-hidden="true" className="text-slate-300">·</span>
+                <span className="text-slate-600 truncate max-w-[180px]">{currentForm.surgeon.trim()}</span>
               </>
             )}
             {isVerifiedCloudUser && user ? (
               <>
-                <span aria-hidden="true">·</span>
-                <span className="text-pgreen-800 font-medium">
-                  ซิงค์ Real-time ({user.displayName ? `${user.displayName} · ${user.email}` : user.email})
+                <span aria-hidden="true" className="text-slate-300">·</span>
+                <span
+                  className="text-pgreen-800 font-medium whitespace-nowrap"
+                  title={user.displayName ? `${user.displayName} (${user.email})` : (user.email ?? '')}
+                >
+                  ซิงค์ Real-time
                 </span>
                 <button
                   type="button"
                   disabled={isPullingCloud}
                   onClick={() => void handlePullFromCloud()}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium text-pgreen-800 bg-pgreen-50 border border-pgreen-200 rounded hover:bg-pgreen-100 disabled:opacity-60 transition-colors"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium text-pgreen-800 bg-pgreen-50 border border-pgreen-200 rounded hover:bg-pgreen-100 disabled:opacity-60 transition-colors whitespace-nowrap"
                   title="ดึงข้อมูลล่าสุดจากฐานข้อมูล Cloud ทันที"
                 >
                   <RefreshCw className={`w-3 h-3 ${isPullingCloud ? 'animate-spin' : ''}`} />
-                  {isPullingCloud ? 'กำลังอัปเดต...' : 'อัปเดตล่าสุด'}
+                  {isPullingCloud ? 'กำลังอัปเดต...' : 'อัปเดต'}
                 </button>
                 {unsyncedLocalRecords.length > 0 && (
                   <button
                     type="button"
                     disabled={isSyncingLocal}
                     onClick={handleSyncLocalToCloud}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-pblue-800 bg-pblue-50 border border-pblue-200 rounded hover:bg-pblue-100 disabled:opacity-60 transition-colors"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-pblue-800 bg-pblue-50 border border-pblue-200 rounded hover:bg-pblue-100 disabled:opacity-60 transition-colors whitespace-nowrap"
                   >
                     <UploadCloud className="w-3 h-3" />
-                    {isSyncingLocal
-                      ? 'กำลังซิงค์...'
-                      : `ซิงค์ขึ้น Cloud (${unsyncedLocalRecords.length} ราย)`}
+                    {isSyncingLocal ? 'กำลังซิงค์...' : `ซิงค์ (${unsyncedLocalRecords.length})`}
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={handleOpenAuthModal}
-                  className="inline-flex items-center gap-1 text-pblue-800 hover:text-prose-800 underline ml-1"
+                  title={user.email ?? 'บัญชีผู้ใช้'}
+                  className="text-[11px] text-slate-500 hover:text-pblue-800 underline whitespace-nowrap"
                 >
-                  สลับบัญชี
+                  บัญชี
                 </button>
                 <button
                   type="button"
                   onClick={handleSignOut}
-                  className="inline-flex items-center gap-1 text-slate-500 hover:text-prose-800 underline ml-1"
+                  title="ออกจากระบบ"
+                  className="inline-flex items-center gap-0.5 text-[11px] text-slate-500 hover:text-prose-800 underline whitespace-nowrap"
                 >
                   <LogOut className="w-3 h-3" />
-                  ออกจากระบบ
+                  ออก
                 </button>
               </>
             ) : (
               <>
-                <span aria-hidden="true">·</span>
-                <span className="text-slate-700">จัดเก็บในเครื่องนี้</span>
+                <span aria-hidden="true" className="text-slate-300">·</span>
+                <span className="text-slate-600 whitespace-nowrap">จัดเก็บในเครื่อง</span>
                 <button
                   type="button"
                   onClick={handleOpenAuthModal}
-                  className="inline-flex items-center gap-1 text-pblue-800 hover:text-prose-800 font-semibold underline"
+                  className="inline-flex items-center gap-1 text-pblue-800 hover:text-prose-800 font-semibold underline whitespace-nowrap"
                 >
                   <LogIn className="w-3 h-3" />
-                  เข้าสู่ระบบ (ซิงค์ข้ามเครื่อง)
+                  เข้าสู่ระบบ
                 </button>
               </>
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={() => {
                 setActiveTab('registry');
                 setRegistryFocusNonce((n) => n + 1);
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-prose-800 bg-prose-50 border border-prose-200 rounded-lg hover:bg-prose-100 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-pborder rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
             >
-              <Search className="w-3.5 h-3.5 text-prose-600" />
-              ค้นหาใบ Pre-op เก่า
+              <Search className="w-3.5 h-3.5 text-pblue-600" />
+              ค้นหาเคส
             </button>
 
             <button
               type="button"
               onClick={handleCreateNew}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-pgreen-800 bg-pgreen-50 border border-pgreen-200 rounded-lg hover:bg-pgreen-100 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-pgreen-800 bg-pgreen-50 border border-pgreen-200 rounded-lg hover:bg-pgreen-100 transition-colors whitespace-nowrap shrink-0"
             >
               <FilePlus2 className="w-3.5 h-3.5 text-pgreen-600" />
-              สร้างใบเยี่ยมใหม่
+              ใบใหม่
             </button>
 
             <button
               type="button"
               onClick={handleCreateNewEmergency}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-rose-800 bg-rose-50 border border-rose-200 rounded-lg hover:bg-rose-100 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-rose-800 bg-rose-50 border border-rose-200 rounded-lg hover:bg-rose-100 transition-colors whitespace-nowrap shrink-0"
             >
               <ShieldAlert className="w-3.5 h-3.5 text-rose-600" />
-              สร้าง Emergency แบบสั้น
+              Emergency
             </button>
 
             <button
@@ -3019,61 +3326,87 @@ export default function App() {
                         : printerSettings.defaultSheet,
                 )
               }
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-ppink-800 bg-ppink-50 border border-ppink-200 rounded-lg hover:bg-ppink-100 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-ppink-800 bg-ppink-50 border border-ppink-200 rounded-lg hover:bg-ppink-100 transition-colors whitespace-nowrap shrink-0"
               title={`สั่งพิมพ์ทีละหน้าเต็ม A4 (${printerSettings.printerLabel})`}
             >
               <Printer className="w-3.5 h-3.5 text-ppink-600" />
               {activeTab === 'post_op'
-                ? 'พิมพ์ใบ Post-op (1 หน้า A4)'
+                ? 'พิมพ์ Post-op'
                 : activeTab === 'form'
-                  ? 'พิมพ์ใบ Pre-op (1 หน้า A4)'
-                  : 'พิมพ์ / PDF (เต็ม 1 หน้า A4)'}
+                  ? 'พิมพ์ Pre-op'
+                  : 'พิมพ์ A4'}
             </button>
 
-            <button
-              type="button"
-              onClick={() => setIsPrinterModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-pgreen-800 bg-pgreen-50 border border-pgreen-200 rounded-lg hover:bg-pgreen-100 transition-colors whitespace-nowrap shrink-0"
-              title={`ตั้งค่าและเชื่อมต่อเครื่องพิมพ์ (${printerSettings.printerLabel})`}
-            >
-              <Printer className="w-3.5 h-3.5 text-pgreen-600" />
-              เชื่อมต่อเครื่องพิมพ์
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                exportSingleHtmlReport(currentForm);
-                showNotice('success', 'ส่งออกไฟล์รายงาน HTML (1 หน้า A4) เรียบร้อย');
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-pyellow-800 bg-pyellow-50 border border-pyellow-200 rounded-lg hover:bg-pyellow-100 transition-colors whitespace-nowrap shrink-0"
-            >
-              <FileCode2 className="w-3.5 h-3.5 text-pyellow-600" />
-              ส่งออกไฟล์ HTML
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                const list = liveRecords.length > 0 ? liveRecords : [currentForm];
-                exportEvaluationsCsv(list);
-                showNotice('success', 'ส่งออกไฟล์ CSV สำหรับ Excel เรียบร้อย');
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-pborder rounded-lg hover:bg-pblue-50/70 transition-colors whitespace-nowrap shrink-0"
-            >
-              <Download className="w-3.5 h-3.5 text-pblue-600" />
-              ส่งออก CSV
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setIsShareQrOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-pblue-800 bg-pblue-50 border border-pblue-200 rounded-lg hover:bg-pblue-100 transition-colors whitespace-nowrap shrink-0"
-              title="แสดง QR Code สำหรับสแกนเข้าใช้งานหรือแชร์ให้ทีม"
-            >
-              <QrCode className="w-3.5 h-3.5 text-pblue-600" />
-              QR แชร์แอป
-            </button>
+            <div className="relative" ref={toolsMenuRef}>
+              <button
+                type="button"
+                aria-expanded={isToolsMenuOpen}
+                aria-haspopup="menu"
+                onClick={() => setIsToolsMenuOpen((prev) => !prev)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-pborder rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+              >
+                เครื่องมือ
+                <ChevronDown className={`w-3.5 h-3.5 text-slate-500 transition-transform ${isToolsMenuOpen ? 'rotate-180' : ''}`} />
+              </button>
+              {isToolsMenuOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 mt-1.5 w-52 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-50 text-xs text-slate-700"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsToolsMenuOpen(false);
+                      setIsPrinterModalOpen(true);
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-slate-50 transition-colors"
+                  >
+                    <Printer className="w-3.5 h-3.5 text-pgreen-700 shrink-0" />
+                    <span>ตั้งค่าเครื่องพิมพ์</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsToolsMenuOpen(false);
+                      exportSingleHtmlReport(currentForm);
+                      showNotice('success', 'ส่งออกไฟล์รายงาน HTML (1 หน้า A4) เรียบร้อย');
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-slate-50 transition-colors"
+                  >
+                    <FileCode2 className="w-3.5 h-3.5 text-pyellow-700 shrink-0" />
+                    <span>ส่งออก HTML (1 หน้า A4)</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsToolsMenuOpen(false);
+                      const list = liveRecords.length > 0 ? liveRecords : [currentForm];
+                      exportEvaluationsCsv(list);
+                      showNotice('success', 'ส่งออกไฟล์ CSV สำหรับ Excel เรียบร้อย');
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-slate-50 transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5 text-pblue-700 shrink-0" />
+                    <span>ส่งออก CSV (Excel)</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsToolsMenuOpen(false);
+                      setIsShareQrOpen(true);
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-slate-50 transition-colors border-t border-slate-100"
+                  >
+                    <QrCode className="w-3.5 h-3.5 text-pblue-700 shrink-0" />
+                    <span>QR แชร์แอป</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -3128,6 +3461,66 @@ export default function App() {
             </button>
           </div>
         )}
+        {isVerifiedCloudUser &&
+          firebaseCapacityStatus.level !== 'ok' &&
+          capacityAlertDismissedLevel !== firebaseCapacityStatus.level && (
+            <div
+              role="alert"
+              className={`no-print rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs ${
+                firebaseCapacityStatus.level === 'critical'
+                  ? 'bg-rose-50 border-rose-300 text-rose-950'
+                  : 'bg-amber-50 border-amber-300 text-amber-950'
+              }`}
+            >
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                <AlertTriangle
+                  className={`w-4 h-4 mt-0.5 shrink-0 ${
+                    firebaseCapacityStatus.level === 'critical'
+                      ? 'text-rose-700'
+                      : 'text-amber-700'
+                  }`}
+                />
+                <div className="min-w-0 space-y-1 flex-1">
+                  <div className="font-bold">{firebaseCapacityStatus.headline}</div>
+                  <div className="text-[11px] font-mono tabular-nums opacity-90">
+                    {firebaseCapacityStatus.detailText}
+                  </div>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('registry');
+                    setOpenDateRangeCleanupNonce((n) => n + 1);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-rose-700 rounded-lg hover:bg-rose-800 whitespace-nowrap shrink-0"
+                >
+                  <CalendarRange className="w-3.5 h-3.5" />
+                  เปิดแถบลบข้อมูลตามช่วงเวลา
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsCleanupModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-950 bg-white border border-amber-300 rounded-lg hover:bg-amber-100/70 whitespace-nowrap shrink-0"
+                >
+                  <Database className="w-3.5 h-3.5 text-amber-700" />
+                  ตรวจสอบ & สำรองข้อมูล
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCapacityAlertDismissedLevel(
+                      firebaseCapacityStatus.level === 'critical' ? 'critical' : 'warning',
+                    )
+                  }
+                  className="px-2 py-1.5 text-[11px] font-medium text-slate-600 hover:text-slate-900 whitespace-nowrap shrink-0"
+                >
+                  ซ่อนชั่วคราว
+                </button>
+              </div>
+            </div>
+          )}
         {remoteUpdateCandidate && remoteUpdateCandidate.id === currentForm.id && (
           <div
             role="status"
@@ -3192,7 +3585,7 @@ export default function App() {
                         : 'text-slate-600 hover:text-pblue-800'
                     }`}
                   >
-                    เอกสารจริง Pre-op (แก้ไขได้ทันที)
+                    เอกสารจริง Pre-op
                   </button>
                   <button
                     type="button"
@@ -3216,7 +3609,7 @@ export default function App() {
                         : 'text-rose-700 hover:bg-rose-50'
                     }`}
                   >
-                    ใบ Pre-op Emergency แบบสั้น
+                    Emergency แบบสั้น
                   </button>
                   <button
                     type="button"
@@ -3230,7 +3623,7 @@ export default function App() {
                         : 'text-slate-600 hover:text-pblue-800'
                     }`}
                   >
-                    แบบฟอร์มกรอกละเอียด (ANE-FM-002-03)
+                    แบบฟอร์มละเอียด
                   </button>
                   <button
                     type="button"
@@ -3241,14 +3634,9 @@ export default function App() {
                         : 'text-slate-600 hover:text-pgreen-800'
                     }`}
                   >
-                    Post-op Evaluation (ANE-FM-006-01)
+                    Post-op Evaluation
                   </button>
                 </div>
-                <span className="text-xs text-slate-500">
-                  {preOpViewMode === 'emergency_short'
-                    ? 'โหมด Emergency แบบสั้น — เก็บข้อมูลสำคัญครบเข้าแดชบอร์ดและทะเบียนเช่นเดียวกับ Elective'
-                    : 'เมื่อกรอกข้อมูลบางส่วนแล้วจะแสดงหน้าเอกสารจริงแบบเตรียมพิมพ์ พร้อมแก้ไขได้ทันที'}
-                </span>
               </div>
 
               {activeTab === 'form' && preOpViewMode === 'paper' ? (
@@ -3317,8 +3705,6 @@ export default function App() {
                     setPreOpViewMode(getDefaultPreOpViewMode(currentForm));
                     setActiveTab('form');
                   }}
-                  onSave={handleSave}
-                  isSaving={isSaving}
                 />
             )}
           </div>
@@ -3349,7 +3735,12 @@ export default function App() {
               surgeonOptions={surgeonOptions}
               isLoading={isLoadingRecords && liveRecords.length === 0}
               userEmail={isVerifiedCloudUser ? (user?.email ?? null) : null}
+              currentUid={isVerifiedCloudUser ? (user?.uid ?? null) : null}
               cloudCount={cloudRecords.length}
+              cloudRecords={cloudRecords}
+              cloudDocBytesById={cloudDocBytesById}
+              capacityStatus={isVerifiedCloudUser ? firebaseCapacityStatus : undefined}
+              openDateRangeCleanupNonce={openDateRangeCleanupNonce}
               unsyncedLocalCount={unsyncedLocalRecords.length}
               isSyncingLocal={isSyncingLocal}
               isPullingCloud={isPullingCloud || (isVerifiedCloudUser && isLoadingRecords)}
@@ -3364,6 +3755,8 @@ export default function App() {
               onSignIn={handleOpenAuthModal}
               onSyncLocalToCloud={() => void handleSyncLocalToCloud()}
               onPullFromCloud={() => void handlePullFromCloud()}
+              onOpenCleanupModal={() => setIsCleanupModalOpen(true)}
+              onBatchDeleteRecords={handleBatchDeleteRecords}
               onImportJsonFile={handleImportJsonFile}
               onEdit={handleEditRecord}
               onOpenPostOp={(rec) => {
@@ -3967,6 +4360,25 @@ export default function App() {
           onClose={() => setIsAuthModalOpen(false)}
         />
       )}
+
+      {/* Firebase Storage Audit & Cleanup Modal */}
+      <FirebaseCleanupModal
+        isOpen={isCleanupModalOpen}
+        onClose={() => setIsCleanupModalOpen(false)}
+        records={liveRecords}
+        cloudRecords={cloudRecords}
+        cloudDocBytesById={cloudDocBytesById}
+        unsyncedLocalCount={unsyncedLocalRecords.length}
+        unsyncedLocalIds={unsyncedLocalIdsRef.current}
+        currentUid={isVerifiedCloudUser ? user?.uid : null}
+        currentEmail={isVerifiedCloudUser ? user?.email : null}
+        capacityStatus={isVerifiedCloudUser ? firebaseCapacityStatus : undefined}
+        isPullingCloud={isPullingCloud || (isVerifiedCloudUser && isLoadingRecords)}
+        onRefreshFromCloud={() => handlePullFromCloud()}
+        onBatchDeleteRecords={handleBatchDeleteRecords}
+        onCompactCloudRecords={handleCompactCloudRecords}
+        onLocalCacheCleared={(msg) => showNotice('success', msg)}
+      />
 
       {/* Share QR Code Modal */}
       <ShareQrModal

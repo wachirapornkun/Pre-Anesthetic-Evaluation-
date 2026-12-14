@@ -63,6 +63,7 @@ import {
   getTodayIsoDate,
   hasPremedPresetItem,
   inferPatientGender,
+  isAnesthesiaPostponement,
   isProblemListSortedBySeverity,
   MedicationGroup,
   OR_ROOM_OPTIONS,
@@ -1715,6 +1716,40 @@ export function PreAnestheticForm({
                       </label>
                     );
                   })}
+                </div>
+                <div className="pt-1 flex flex-wrap items-center gap-2 text-xs">
+                  <span className="text-[11px] font-medium text-amber-950">
+                    การนับลง KPI วิสัญญี:
+                  </span>
+                  {(() => {
+                    const countedInKpi = isAnesthesiaPostponement(sp);
+                    return (
+                      <div className="inline-flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => updatePostponement({ postponedBy: 'anesthesia' })}
+                          className={`px-2.5 py-1 rounded-md border text-[11px] font-medium transition-colors whitespace-nowrap ${
+                            countedInKpi
+                              ? 'bg-amber-700 text-white border-amber-700'
+                              : 'bg-white text-slate-700 border-amber-200 hover:bg-amber-50'
+                          }`}
+                        >
+                          เลื่อนจากวิสัญญี (นับเข้า KPI)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => updatePostponement({ postponedBy: 'non_anesthesia' })}
+                          className={`px-2.5 py-1 rounded-md border text-[11px] font-medium transition-colors whitespace-nowrap ${
+                            !countedInKpi
+                              ? 'bg-slate-700 text-white border-slate-700'
+                              : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                          }`}
+                        >
+                          ไม่ใช่จากวิสัญญี / ทีมผ่าตัด·OR (ไม่นับเข้า KPI)
+                        </button>
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
 

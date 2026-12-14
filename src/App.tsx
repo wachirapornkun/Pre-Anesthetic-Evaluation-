@@ -3282,7 +3282,7 @@ export default function App() {
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => {
@@ -3298,19 +3298,19 @@ export default function App() {
             <button
               type="button"
               onClick={handleCreateNew}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-pgreen-800 bg-pgreen-50 border border-pgreen-200 rounded-lg hover:bg-pgreen-100 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-600 border border-emerald-600 rounded-lg hover:bg-emerald-700 shadow-2xs transition-colors whitespace-nowrap shrink-0"
             >
-              <FilePlus2 className="w-3.5 h-3.5 text-pgreen-600" />
-              ใบใหม่
+              <FilePlus2 className="w-3.5 h-3.5" />
+              สร้างใบเยี่ยมใหม่
             </button>
 
             <button
               type="button"
               onClick={handleCreateNewEmergency}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-rose-800 bg-rose-50 border border-rose-200 rounded-lg hover:bg-rose-100 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 border border-rose-600 rounded-lg hover:bg-rose-700 shadow-2xs transition-colors whitespace-nowrap shrink-0"
             >
-              <ShieldAlert className="w-3.5 h-3.5 text-rose-600" />
-              Emergency
+              <ShieldAlert className="w-3.5 h-3.5" />
+              สร้าง Emergency
             </button>
 
             <button
@@ -3326,15 +3326,15 @@ export default function App() {
                         : printerSettings.defaultSheet,
                 )
               }
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-ppink-800 bg-ppink-50 border border-ppink-200 rounded-lg hover:bg-ppink-100 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-indigo-600 border border-indigo-600 rounded-lg hover:bg-indigo-700 shadow-2xs transition-colors whitespace-nowrap shrink-0"
               title={`สั่งพิมพ์ทีละหน้าเต็ม A4 (${printerSettings.printerLabel})`}
             >
-              <Printer className="w-3.5 h-3.5 text-ppink-600" />
+              <Printer className="w-3.5 h-3.5" />
               {activeTab === 'post_op'
-                ? 'พิมพ์ Post-op'
+                ? 'พิมพ์ Post-op (A4)'
                 : activeTab === 'form'
-                  ? 'พิมพ์ Pre-op'
-                  : 'พิมพ์ A4'}
+                  ? 'พิมพ์ Pre-op (A4)'
+                  : 'พิมพ์ / Print A4'}
             </button>
 
             <div className="relative" ref={toolsMenuRef}>

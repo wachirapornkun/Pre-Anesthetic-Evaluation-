@@ -84,6 +84,7 @@ import {
 import { VisitCoverageSection } from './VisitCoverageSection';
 import { DailyScheduleStatsSection } from './DailyScheduleStatsSection';
 import { MonthlyProductivitySection } from './MonthlyProductivitySection';
+import { AnesthesiaKpiSection } from './AnesthesiaKpiSection';
 import {
   buildMonthlyAllTopicsDataset,
   InlineMonthlySectionTopic,
@@ -264,7 +265,7 @@ export function DashboardView({
   >({});
   const [collapsedSections, setCollapsedSections] = useState<
     Partial<
-      Record<'monthly' | 'daily' | 'schedule_split' | 'visit_coverage' | 'productivity', boolean>
+      Record<'monthly' | 'daily' | 'schedule_split' | 'visit_coverage' | 'productivity' | 'kpi', boolean>
     >
   >(() => {
     try {
@@ -277,7 +278,7 @@ export function DashboardView({
     }
   });
   const toggleCollapsedSection = (
-    key: 'monthly' | 'daily' | 'schedule_split' | 'visit_coverage' | 'productivity',
+    key: 'monthly' | 'daily' | 'schedule_split' | 'visit_coverage' | 'productivity' | 'kpi',
   ) => {
     setCollapsedSections((prev) => {
       const next = { ...prev, [key]: !prev[key] };
@@ -2017,6 +2018,19 @@ export function DashboardView({
           </div>
         </div>
       </div>
+
+      {/* Anesthesia Nursing Standards KPI 2569 (Auto-pulled from Complications & Pre/Post-op records) */}
+      <AnesthesiaKpiSection
+        activeRecords={filtered}
+        cancelledRecords={cancellationSummary.cancelledRecords}
+        allYearsActiveRecords={scopedActiveBeforeMonth}
+        allYearsCancelledRecords={cancelledScopedBeforeMonth}
+        monthFilter={monthFilter}
+        onSelectRecord={onSelectRecord}
+        onSelectRecordPostOp={onSelectRecordPostOp}
+        isCollapsed={Boolean(collapsedSections.kpi)}
+        onToggleCollapse={() => toggleCollapsedSection('kpi')}
+      />
 
       {/* Monthly Dashboard Summary (Chart + Monthly Table) */}
       <div className="bg-white border border-pborder rounded-xl p-5 space-y-4">

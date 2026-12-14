@@ -463,6 +463,16 @@ export function EmergencyShortPreOpForm({
           >
             {isEmergencyCase ? '● Emergency (E)' : '○ ตั้งเป็น Emergency (E)'}
           </button>
+          {onPrintPreOp && (
+            <button
+              type="button"
+              onClick={onPrintPreOp}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              พิมพ์ Pre-op (A4)
+            </button>
+          )}
           <button
             type="submit"
             disabled={isSaving}

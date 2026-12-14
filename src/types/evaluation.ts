@@ -639,7 +639,9 @@ export type SurgeryPostponementReasonKey =
   | 'need_investigation'
   | 'need_consult'
   | 'uncontrolled_underlying'
+  | 'not_npo'
   | 'patient_not_ready'
+  | 'anesthesia_not_ready'
   | 'or_schedule'
   | 'other';
 
@@ -661,9 +663,19 @@ export const SURGERY_POSTPONEMENT_REASON_OPTIONS: SurgeryPostponementReasonOptio
     shortLabel: 'โรคประจำตัวคุมไม่ได้',
   },
   {
+    key: 'not_npo',
+    label: 'ผู้ป่วยไม่ NPO (งดน้ำงดอาหารไม่ครบ)',
+    shortLabel: 'ผู้ป่วยไม่ NPO',
+  },
+  {
     key: 'patient_not_ready',
-    label: 'ผู้ป่วยไม่พร้อม / ไม่ NPO / ผู้ป่วยขอเลื่อน',
-    shortLabel: 'ผู้ป่วยไม่พร้อม / ไม่ NPO',
+    label: 'ผู้ป่วยไม่พร้อม / ผู้ป่วยขอเลื่อน',
+    shortLabel: 'ผู้ป่วยไม่พร้อม / ขอเลื่อน',
+  },
+  {
+    key: 'anesthesia_not_ready',
+    label: 'ความไม่พร้อมของวิสัญญี (ทีม/เครื่องมือ/ยาวิสัญญี)',
+    shortLabel: 'ความไม่พร้อมของวิสัญญี',
   },
   {
     key: 'or_schedule',
@@ -725,6 +737,7 @@ export interface SurgeryPostponementData {
   reasons: SurgeryPostponementReasonKey[];
   otherReasonDetail: string;
   note: string;
+  postponedBy?: 'anesthesia' | 'non_anesthesia';
   isCancelled?: boolean;
   cancelReasons?: SurgeryCancellationReasonKey[];
   cancelNote?: string;
@@ -742,6 +755,38 @@ export function createEmptySurgeryPostponement(): SurgeryPostponementData {
     cancelReasons: [],
     cancelNote: '',
   };
+}
+
+export const ANESTHESIA_POSTPONEMENT_REASON_SET = new Set<SurgeryPostponementReasonKey>([
+  'no_blood',
+  'abnormal_pe',
+  'dyspnea',
+  'need_investigation',
+  'need_consult',
+  'uncontrolled_underlying',
+  'not_npo',
+  'patient_not_ready',
+  'anesthesia_not_ready',
+]);
+
+/**
+ * Determines whether a surgery postponement or cancellation should be attributed
+ * to anesthesia / counted in Anesthesia KPIs.
+ * Non-anesthesia postponements (e.g., OR/surgeon schedule, or explicitly marked
+ * `postponedBy === 'non_anesthesia'`) are excluded from KPI calculations.
+ */
+export function isAnesthesiaPostponement(
+  data?: Partial<SurgeryPostponementData> | null,
+): boolean {
+  if (!data?.isPostponed && !data?.isCancelled) return false;
+  if (data.postponedBy === 'non_anesthesia') return false;
+  if (data.postponedBy === 'anesthesia') return true;
+  if (data.isCancelled) {
+    const cancelReasons = Array.isArray(data.cancelReasons) ? data.cancelReasons : [];
+    return cancelReasons.includes('unfit_high_risk');
+  }
+  const reasons = Array.isArray(data.reasons) ? data.reasons : [];
+  return reasons.some((r) => ANESTHESIA_POSTPONEMENT_REASON_SET.has(r));
 }
 
 export function isSurgeryCancelled(record: PreAnestheticEvaluation): boolean {
@@ -2359,6 +2404,10 @@ export function hydrateEvaluationRecord(
                 SURGERY_POSTPONEMENT_REASON_KEYS.includes(k as SurgeryPostponementReasonKey),
               )
             : [],
+          postponedBy:
+            rawSp.postponedBy === 'anesthesia' || rawSp.postponedBy === 'non_anesthesia'
+              ? rawSp.postponedBy
+              : undefined,
           isCancelled: Boolean(rawSp.isCancelled),
           cancelReasons: Array.isArray(rawSp.cancelReasons)
             ? rawSp.cancelReasons.filter((k): k is SurgeryCancellationReasonKey =>
@@ -3332,6 +3381,9 @@ export function sanitizeEvaluationForFirestore(
           ).slice(0, SURGERY_POSTPONEMENT_REASON_KEYS.length),
           otherReasonDetail: clampStr(rawSp.otherReasonDetail ?? '', 300),
           note: clampStr(rawSp.note ?? '', 500),
+          ...(rawSp.postponedBy === 'anesthesia' || rawSp.postponedBy === 'non_anesthesia'
+            ? { postponedBy: rawSp.postponedBy }
+            : {}),
           isCancelled,
           cancelReasons: Array.from(
             new Set(

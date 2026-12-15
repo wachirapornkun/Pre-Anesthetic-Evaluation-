@@ -21,7 +21,7 @@ import {
   computeAnesthesiaKpiReport,
   computeFiveYearKpiReport,
   FiveYearKpiReport,
-  getRecordYearCe,
+  getRecordFiscalYearCe,
   KPI_STANDARD_META,
   KpiManualOverride,
   KpiManualStore,
@@ -47,7 +47,7 @@ interface KpiYearlyStore {
 }
 
 const KPI_STORAGE_KEY = 'bph_anesthesia_kpi_manual_v1';
-const KPI_YEARLY_STORAGE_KEY = 'bph_anesthesia_kpi_yearly_v1';
+const KPI_YEARLY_STORAGE_KEY = 'bph_anesthesia_kpi_fy_v1';
 
 function loadKpiManualStore(): KpiManualStore {
   try {
@@ -191,15 +191,15 @@ function exportFiveYearKpiCsv(fiveYearReport: FiveYearKpiReport): void {
     'ตัวชี้วัดตามมาตรฐาน',
     'เป้าหมาย',
     ...fiveYearReport.years.flatMap((y) => [
-      `พ.ศ. ${y.yearBe} (${y.cutoffLabel}) ผลลัพธ์`,
-      `พ.ศ. ${y.yearBe} ตัวตั้ง/ตัวหาร`,
+      `ปีงบฯ ${y.yearBe} (${y.cutoffLabel}) ผลลัพธ์`,
+      `ปีงบฯ ${y.yearBe} ตัวตั้ง/ตัวหาร`,
     ]),
   ];
 
   const patientVolumeRow = [
     'ข้อมูลพื้นฐาน',
     '—',
-    'ยอดผู้ป่วย / ปี (ราย)',
+    'ยอดผู้ป่วย / ปีงบประมาณ (ราย)',
     '—',
     ...fiveYearReport.years.flatMap((y) => [
       `${y.effectivePatientCount} ราย`,
@@ -226,14 +226,15 @@ function exportFiveYearKpiCsv(fiveYearReport: FiveYearKpiReport): void {
     ...kpiLines.map((cols) => cols.map(escapeCsv).join(',')),
   ];
 
-  const firstBe = fiveYearReport.years[0]?.yearBe ?? '';
-  const lastBe = fiveYearReport.years[fiveYearReport.years.length - 1]?.yearBe ?? '';
+  const yearBes = fiveYearReport.years.map((y) => y.yearBe);
+  const firstBe = yearBes[0] ?? '';
+  const lastBe = yearBes[yearBes.length - 1] ?? '';
   const bom = '\uFEFF';
   const blob = new Blob([bom + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `Bangplee_Anesthesia_KPI_5Years_${firstBe}_${lastBe}.csv`;
+  a.download = `Bangplee_Anesthesia_KPI_FY_${firstBe}_${lastBe}.csv`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
@@ -287,13 +288,14 @@ export function AnesthesiaKpiSection({
     [fiveYearActiveSource, fiveYearCancelledSource, yearlyStore, todayIso],
   );
 
-  // Aggregate complication feed across the 5-year window (strictly <= todayIso)
+  // Aggregate complication feed across the 5-fiscal-year window (strictly <= todayIso)
   const fiveYearCompFeedReport = useMemo(() => {
-    const minYearCe = fiveYearReport.years[0]?.yearCe ?? fiveYearReport.currentYearCe - 4;
-    const maxYearCe = fiveYearReport.currentYearCe;
+    const yearCes = fiveYearReport.years.map((y) => y.yearCe);
+    const minYearCe = yearCes.length > 0 ? Math.min(...yearCes) : fiveYearReport.currentYearCe - 4;
+    const maxYearCe = yearCes.length > 0 ? Math.max(...yearCes) : fiveYearReport.currentYearCe;
     const inWindow = (r: PreAnestheticEvaluation) => {
-      const y = getRecordYearCe(r);
-      return y === null || (y >= minYearCe && y <= maxYearCe);
+      const fy = getRecordFiscalYearCe(r);
+      return fy === null || (fy >= minYearCe && fy <= maxYearCe);
     };
     return computeAnesthesiaKpiReport({
       activeRecords: fiveYearActiveSource.filter(inWindow),
@@ -318,7 +320,7 @@ export function AnesthesiaKpiSection({
 
   const activeFeedReport = viewMode === 'five_year' ? fiveYearCompFeedReport : singleReport;
   const currentYearCol =
-    fiveYearReport.years[fiveYearReport.years.length - 1] ?? null;
+    fiveYearReport.years.find((y) => y.isCurrentYear) ?? fiveYearReport.years[0] ?? null;
 
   const visibleDefinitions = useMemo(
     () =>
@@ -577,7 +579,7 @@ export function AnesthesiaKpiSection({
             <p className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
               <span className="inline-flex items-center gap-1 text-pblue-800 font-semibold">
                 <CalendarClock className="w-3.5 h-3.5 shrink-0" />
-                นับข้อมูลถึงวันที่ {todayThaiLabel} (ไม่นับล่วงหน้า)
+                ปีงบประมาณ (ต.ค.–ก.ย.) · นับข้อมูลถึงวันที่ {todayThaiLabel} (ไม่นับล่วงหน้า)
               </span>
               {excludedFutureCount > 0 && (
                 <span className="text-slate-500">
@@ -586,7 +588,7 @@ export function AnesthesiaKpiSection({
               )}
               {viewMode === 'five_year' && currentYearCol ? (
                 <span>
-                  · ปี {currentYearCol.yearBe}: ผ่านเกณฑ์{' '}
+                  · ปีงบฯ {currentYearCol.yearBe}: ผ่านเกณฑ์{' '}
                   <strong className="text-pgreen-800">
                     {currentYearCol.report.summary.passCount}
                   </strong>
@@ -681,6 +683,13 @@ export function AnesthesiaKpiSection({
                 <div className="flex flex-wrap items-center gap-1.5">
                   {activeFeedReport.pulledComplications.map((item) => {
                     const isOpen = expandedCompFeedId === item.id;
+                    const phaseBadgeClass = isOpen
+                      ? 'bg-white/20 text-white'
+                      : item.phaseLabel === 'Intra-op'
+                        ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                        : item.phaseLabel === 'Post-op'
+                          ? 'bg-rose-50 text-rose-800 border border-rose-200'
+                          : 'bg-slate-100 text-slate-700 border border-slate-200';
                     return (
                       <button
                         key={item.id}
@@ -692,6 +701,9 @@ export function AnesthesiaKpiSection({
                             : 'bg-white text-[#243040] border-prose-200 hover:bg-prose-50'
                         }`}
                       >
+                        <span className={`font-medium text-[10px] px-1 rounded ${phaseBadgeClass}`}>
+                          {item.phaseLabel}
+                        </span>
                         <span className="font-medium">{item.label}</span>
                         <span
                           className={`font-mono tabular-nums text-[11px] font-bold ${
@@ -700,7 +712,7 @@ export function AnesthesiaKpiSection({
                         >
                           {item.cases.length} ราย
                         </span>
-                        {item.kpiCodes.length > 0 && (
+                        {item.kpiCodes.length > 0 ? (
                           <span
                             className={`font-mono text-[10px] px-1 rounded ${
                               isOpen
@@ -709,6 +721,16 @@ export function AnesthesiaKpiSection({
                             }`}
                           >
                             KPI {item.kpiCodes.join(', ')}
+                          </span>
+                        ) : (
+                          <span
+                            className={`text-[10px] px-1 rounded ${
+                              isOpen
+                                ? 'bg-white/15 text-white/90'
+                                : 'bg-slate-50 text-slate-500 border border-slate-200'
+                            }`}
+                          >
+                            เฝ้าระวัง
                           </span>
                         )}
                       </button>
@@ -771,7 +793,7 @@ export function AnesthesiaKpiSection({
                       : 'text-pblue-900 hover:bg-pblue-100'
                   }`}
                 >
-                  เปรียบเทียบ 5 ปี ({firstYearBe}–{lastYearBe})
+                  เปรียบเทียบ 5 ปีงบฯ ({firstYearBe}–{lastYearBe})
                 </button>
                 <button
                   type="button"
@@ -838,12 +860,12 @@ export function AnesthesiaKpiSection({
                       {fiveYearReport.years.map((y) => (
                         <th
                           key={y.yearCe}
-                          className={`py-2 px-2.5 font-semibold text-right whitespace-nowrap min-w-[116px] border-l border-slate-200 ${
+                          className={`py-2 px-2.5 font-semibold text-right whitespace-nowrap min-w-[122px] border-l border-slate-200 ${
                             y.isCurrentYear ? 'bg-pblue-50/70 text-pblue-900' : ''
                           }`}
                         >
                           <div className="font-mono tabular-nums">
-                            พ.ศ. {y.yearBe}
+                            ปีงบฯ {y.yearBe}
                             {y.isCurrentYear && (
                               <span className="ml-1 font-sans text-[10px] font-bold text-pblue-700">
                                 (ปัจจุบัน)
@@ -866,10 +888,10 @@ export function AnesthesiaKpiSection({
                       </td>
                       <td className="py-2.5 px-3 align-top">
                         <div className="font-semibold text-[#243040]">
-                          ยอดผู้ป่วย / ปี (ราย)
+                          ยอดผู้ป่วย / ปีงบประมาณ (ราย)
                         </div>
                         <div className="text-[11px] text-slate-600 mt-0.5">
-                          กรอกยอดผู้ป่วยรวมรายปีเพื่อคำนวณอัตรา KPI (หากเว้นว่างจะใช้จำนวนเคสในระบบถึง{' '}
+                          กรอกยอดผู้ป่วยรวมรายปีงบประมาณ (ต.ค.–ก.ย.) เพื่อคำนวณอัตรา KPI (หากเว้นว่างจะใช้จำนวนเคสในระบบถึง{' '}
                           {todayThaiLabel})
                         </div>
                       </td>
@@ -891,7 +913,7 @@ export function AnesthesiaKpiSection({
                                 type="number"
                                 min={0}
                                 step={1}
-                                aria-label={`ยอดผู้ป่วยปี พ.ศ. ${y.yearBe}`}
+                                aria-label={`ยอดผู้ป่วยปีงบประมาณ ${y.yearBe}`}
                                 value={inputVal}
                                 onChange={(e) =>
                                   handleAnnualPatientCountChange(y.yearCe, e.target.value)
@@ -1047,7 +1069,7 @@ export function AnesthesiaKpiSection({
                                   >
                                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                                       <div className="font-semibold text-pblue-950">
-                                        ข้อ {def.code} · ปี พ.ศ. {selectedYearCol.yearBe} (
+                                        ข้อ {def.code} · ปีงบฯ {selectedYearCol.yearBe} (
                                         {selectedYearCol.cutoffLabel}) —{' '}
                                         <span className="font-normal text-slate-600">
                                           {selectedCellRow.autoDetail}
@@ -1165,7 +1187,7 @@ export function AnesthesiaKpiSection({
                                         }
                                         className="px-3 py-1.5 text-xs font-semibold text-white bg-pblue-600 rounded-md hover:bg-pblue-700 whitespace-nowrap"
                                       >
-                                        บันทึกยอดปี {selectedYearCol.yearBe}
+                                        บันทึกยอดปีงบฯ {selectedYearCol.yearBe}
                                       </button>
                                     </div>
 

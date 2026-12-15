@@ -268,13 +268,44 @@ export function extractOperationComponents(
   if (rawLines.length === 0) return [];
 
   // 1. Primary explicit multi-operation delimiters: newline, "+", ",", ";"
-  const primaryChunks = rawLines
-    .flatMap((line) =>
-      splitOutsideParens(line, /\s*(?:\+|;|(?<!\d),(?!\d))\s*/)
-        .filter((_, idx) => idx % 2 === 0)
-        .map((s) => s.trim())
-        .filter(Boolean),
-    );
+  // Avoid regex lookbehind (?<!...) which throws SyntaxError on iOS/iPadOS Safari < 16.4
+  const primaryChunks = rawLines.flatMap((line) => {
+    const chunks: string[] = [];
+    let depth = 0;
+    let start = 0;
+    for (let i = 0; i < line.length; i += 1) {
+      const ch = line[i];
+      if (ch === '(') {
+        depth += 1;
+        continue;
+      }
+      if (ch === ')' && depth > 0) {
+        depth -= 1;
+        continue;
+      }
+      if (depth !== 0) continue;
+
+      const isCommaSeparator =
+        ch === ',' &&
+        !(
+          i > 0 &&
+          i + 1 < line.length &&
+          line[i - 1] >= '0' &&
+          line[i - 1] <= '9' &&
+          line[i + 1] >= '0' &&
+          line[i + 1] <= '9'
+        );
+
+      if (ch === '+' || ch === ';' || isCommaSeparator) {
+        const piece = line.slice(start, i).trim();
+        if (piece) chunks.push(piece);
+        start = i + 1;
+      }
+    }
+    const tail = line.slice(start).trim();
+    if (tail) chunks.push(tail);
+    return chunks;
+  });
 
   // 2. Secondary connectors: "c", "c̄", "with", "w/", "and", "&", "/"
   const splitPieces: string[] = [];

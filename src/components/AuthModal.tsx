@@ -34,6 +34,7 @@ import {
   FirebaseDiagnosticResult,
   getFriendlyAuthErrorMessage,
   isCloudAuthorizedUser,
+  isIosOrIpadOs,
   PUBLISHED_APP_URL,
 } from '../firebase';
 
@@ -83,6 +84,7 @@ export function AuthModal({
   const [diagResult, setDiagResult] = useState<FirebaseDiagnosticResult | null>(null);
 
   const inAppInfo = useMemo(() => detectInAppBrowser(), []);
+  const isIosDevice = useMemo(() => isIosOrIpadOs(), []);
   const needsEmailVerification = Boolean(user && !isCloudAuthorizedUser(user));
 
   useEffect(() => {
@@ -150,6 +152,9 @@ export function AuthModal({
   const handleCopyCurrentUrl = async () => {
     if (typeof window === 'undefined') return;
     try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Clipboard unavailable');
+      }
       await navigator.clipboard.writeText(window.location.href);
       setCopiedUrl(true);
       setTimeout(() => setCopiedUrl(false), 3000);
@@ -513,15 +518,21 @@ export function AuthModal({
             {/* Primary 1-click Google Sign-In (Pre-configured & auto-verified for all team members) */}
             <div className="space-y-1.5">
               {googleButton('เข้าสู่ระบบด้วยบัญชี Google (แนะนำ — เชื่อมต่อทันที)')}
-              {onGoogleRedirectSignIn && (
+              {onGoogleRedirectSignIn && !isIosDevice && (
                 <button
                   type="button"
                   disabled={isSubmitting}
                   onClick={() => void handleGoogleRedirectClick()}
                   className="w-full py-1 text-[11px] font-medium text-pblue-800 hover:text-prose-800 underline disabled:opacity-50"
                 >
-                  หน้าต่าง Google ไม่เด้งขึ้น? กดเข้าสู่ระบบ Google แบบเต็มหน้า (แนะนำสำหรับ iPhone / มือถือ)
+                  หน้าต่าง Google ไม่เด้งขึ้น? กดเข้าสู่ระบบ Google แบบเต็มหน้า (สำหรับ Android)
                 </button>
+              )}
+              {isIosDevice && !inAppInfo.isInApp && (
+                <p className="text-[11px] text-center text-pblue-800/90 leading-relaxed">
+                  สำหรับ iPad / iPhone: กดปุ่ม Google ด้านบนแล้วเลือก <strong>"อนุญาต (Allow)"</strong>{' '}
+                  หากติด Pop-up สามารถใช้อีเมล/รหัสผ่านด้านล่างได้ทันทีโดยไม่เด้งออก
+                </p>
               )}
               <p className="text-[11px] text-center text-slate-500">
                 ใช้บัญชี Google / Gmail ใดก็ได้ของทีมวิสัญญี ซิงค์ข้อมูล Cloud ร่วมกันได้ทันที
@@ -581,7 +592,7 @@ export function AuthModal({
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="name@hospital.com"
                       maxLength={120}
-                      className="w-full pl-9 pr-3 py-2 text-sm border border-pborder rounded-lg bg-white text-[#243040] focus:outline-none focus:ring-2 focus:ring-pblue-300/40 focus:border-pblue-400"
+                      className="w-full pl-9 pr-3 py-2 text-base sm:text-sm border border-pborder rounded-lg bg-white text-[#243040] focus:outline-none focus:ring-2 focus:ring-pblue-300/40 focus:border-pblue-400"
                     />
                   </div>
                 </label>
@@ -607,7 +618,7 @@ export function AuthModal({
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="กรอกรหัสผ่าน"
                       maxLength={128}
-                      className="w-full pl-9 pr-10 py-2 text-sm border border-pborder rounded-lg bg-white text-[#243040] focus:outline-none focus:ring-2 focus:ring-pblue-300/40 focus:border-pblue-400"
+                      className="w-full pl-9 pr-10 py-2 text-base sm:text-sm border border-pborder rounded-lg bg-white text-[#243040] focus:outline-none focus:ring-2 focus:ring-pblue-300/40 focus:border-pblue-400"
                     />
                     <button
                       type="button"
@@ -644,7 +655,7 @@ export function AuthModal({
                     onChange={(e) => setDisplayName(e.target.value)}
                     placeholder="เช่น พว.สมหญิง ใจดี"
                     maxLength={80}
-                    className="w-full px-3 py-2 text-sm border border-pborder rounded-lg bg-white text-[#243040] focus:outline-none focus:ring-2 focus:ring-pblue-300/40 focus:border-pblue-400"
+                    className="w-full px-3 py-2 text-base sm:text-sm border border-pborder rounded-lg bg-white text-[#243040] focus:outline-none focus:ring-2 focus:ring-pblue-300/40 focus:border-pblue-400"
                   />
                 </label>
 
@@ -660,7 +671,7 @@ export function AuthModal({
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="name@hospital.com"
                       maxLength={120}
-                      className="w-full pl-9 pr-3 py-2 text-sm border border-pborder rounded-lg bg-white text-[#243040] focus:outline-none focus:ring-2 focus:ring-pblue-300/40 focus:border-pblue-400"
+                      className="w-full pl-9 pr-3 py-2 text-base sm:text-sm border border-pborder rounded-lg bg-white text-[#243040] focus:outline-none focus:ring-2 focus:ring-pblue-300/40 focus:border-pblue-400"
                     />
                   </div>
                 </label>
@@ -680,7 +691,7 @@ export function AuthModal({
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="ตั้งรหัสผ่านอย่างน้อย 6 ตัวอักษร"
                       maxLength={128}
-                      className="w-full pl-9 pr-10 py-2 text-sm border border-pborder rounded-lg bg-white text-[#243040] focus:outline-none focus:ring-2 focus:ring-pblue-300/40 focus:border-pblue-400"
+                      className="w-full pl-9 pr-10 py-2 text-base sm:text-sm border border-pborder rounded-lg bg-white text-[#243040] focus:outline-none focus:ring-2 focus:ring-pblue-300/40 focus:border-pblue-400"
                     />
                     <button
                       type="button"
@@ -706,7 +717,7 @@ export function AuthModal({
                       onChange={(e) => setConfirmPassword(e.target.value)}
                       placeholder="กรอกรหัสผ่านอีกครั้ง"
                       maxLength={128}
-                      className="w-full pl-9 pr-10 py-2 text-sm border border-pborder rounded-lg bg-white text-[#243040] focus:outline-none focus:ring-2 focus:ring-pblue-300/40 focus:border-pblue-400"
+                      className="w-full pl-9 pr-10 py-2 text-base sm:text-sm border border-pborder rounded-lg bg-white text-[#243040] focus:outline-none focus:ring-2 focus:ring-pblue-300/40 focus:border-pblue-400"
                     />
                     <button
                       type="button"
@@ -750,7 +761,7 @@ export function AuthModal({
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="name@hospital.com"
                       maxLength={120}
-                      className="w-full pl-9 pr-3 py-2 text-sm border border-pborder rounded-lg bg-white text-[#243040] focus:outline-none focus:ring-2 focus:ring-pblue-300/40 focus:border-pblue-400"
+                      className="w-full pl-9 pr-3 py-2 text-base sm:text-sm border border-pborder rounded-lg bg-white text-[#243040] focus:outline-none focus:ring-2 focus:ring-pblue-300/40 focus:border-pblue-400"
                     />
                   </div>
                 </label>

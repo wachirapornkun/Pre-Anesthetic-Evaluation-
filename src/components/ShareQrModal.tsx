@@ -94,6 +94,9 @@ export function ShareQrModal({ isOpen, onClose, onNotify }: ShareQrModalProps) {
 
   const handleCopyUrl = async () => {
     try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Clipboard unavailable');
+      }
       await navigator.clipboard.writeText(normalizedUrl);
       setCopied(true);
       onNotify?.('success', 'คัดลอกลิงก์เข้าใช้งานแอปเรียบร้อยแล้ว');
@@ -141,6 +144,27 @@ export function ShareQrModal({ isOpen, onClose, onNotify }: ShareQrModalProps) {
       ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, width, height);
 
+      const drawRoundedRect = (
+        x: number,
+        y: number,
+        w: number,
+        h: number,
+        r: number,
+      ) => {
+        const radius = Math.min(r, w / 2, h / 2);
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y);
+        ctx.lineTo(x + w - radius, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+        ctx.lineTo(x + w, y + h - radius);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+        ctx.lineTo(x + radius, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+        ctx.lineTo(x, y + radius);
+        ctx.quadraticCurveTo(x, y, x + radius, y);
+        ctx.closePath();
+      };
+
       // White inner poster card
       const pad = 44;
       const cardX = pad;
@@ -150,8 +174,7 @@ export function ShareQrModal({ isOpen, onClose, onNotify }: ShareQrModalProps) {
       ctx.fillStyle = '#ffffff';
       ctx.strokeStyle = '#d4e9fa';
       ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.roundRect(cardX, cardY, cardW, cardH, 32);
+      drawRoundedRect(cardX, cardY, cardW, cardH, 32);
       ctx.fill();
       ctx.stroke();
 
@@ -163,8 +186,7 @@ export function ShareQrModal({ isOpen, onClose, onNotify }: ShareQrModalProps) {
       ribbonGrad.addColorStop(0.75, '#e4be5b');
       ribbonGrad.addColorStop(1, '#c98392');
       ctx.save();
-      ctx.beginPath();
-      ctx.roundRect(cardX, cardY, cardW, cardH, 32);
+      drawRoundedRect(cardX, cardY, cardW, cardH, 32);
       ctx.clip();
       ctx.fillStyle = ribbonGrad;
       ctx.fillRect(cardX, cardY, cardW, 14);
@@ -191,8 +213,7 @@ export function ShareQrModal({ isOpen, onClose, onNotify }: ShareQrModalProps) {
       ctx.fillStyle = '#ffffff';
       ctx.strokeStyle = '#b4daf6';
       ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.roundRect(qrX - 24, qrY - 24, qrSize + 48, qrSize + 48, 28);
+      drawRoundedRect(qrX - 24, qrY - 24, qrSize + 48, qrSize + 48, 28);
       ctx.fill();
       ctx.stroke();
 
@@ -212,8 +233,7 @@ export function ShareQrModal({ isOpen, onClose, onNotify }: ShareQrModalProps) {
       ctx.fillStyle = '#eef7fd';
       ctx.strokeStyle = '#d4e9fa';
       ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.roundRect(tipX, tipY, tipW, tipH, 18);
+      drawRoundedRect(tipX, tipY, tipW, tipH, 18);
       ctx.fill();
       ctx.stroke();
 

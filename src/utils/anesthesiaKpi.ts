@@ -252,7 +252,7 @@ export const ANESTHESIA_KPI_DEFINITIONS: readonly KpiRowDefinition[] = [
     comparator: 'lte_zero',
     targetThreshold: 0,
     supportsAutoPull: true,
-    sourceHint: 'ดึงจาก Complication: Cardiac arrest ในผู้ป่วย ASA Class I–II',
+    sourceHint: 'ดึงจาก Complication: Cardiac arrest ช่วง Peri-op (Intra-op) ในผู้ป่วย ASA Class I–II',
   },
   {
     id: 'kpi_2_5',
@@ -330,7 +330,7 @@ export const ANESTHESIA_KPI_DEFINITIONS: readonly KpiRowDefinition[] = [
     comparator: 'lte_zero',
     targetThreshold: 0,
     supportsAutoPull: true,
-    sourceHint: 'ดึงจาก Complication: Equipment malfunction',
+    sourceHint: 'ดึงจาก Complication: Equipment malfunction ช่วง Peri-op (Intra-op / ระหว่างทำผ่าตัด)',
   },
 
   // มาตรฐานที่ 3
@@ -346,7 +346,7 @@ export const ANESTHESIA_KPI_DEFINITIONS: readonly KpiRowDefinition[] = [
     targetThreshold: 0,
     supportsAutoPull: true,
     sourceHint:
-      'ดึงจาก Complication ที่ป้องกันได้ (Airway/Dental, Burn, Drug error, Esophageal, Eye, Aspiration, Prolong NMB ฯลฯ)',
+      'ดึงจากภาวะแทรกซ้อนที่ป้องกันได้ทั้งช่วง Intra-op และ Post-op (Airway/Dental, Burn, Drug error, Esophageal, Eye, Aspiration, Hypothermia, Prolong NMB, Nerve injury, Total spinal ฯลฯ)',
   },
   {
     id: 'kpi_3_2',
@@ -474,19 +474,40 @@ const PREVENTABLE_COMPLICATION_KEYS = new Set<PostOpComplicationKey>([
   'blood_mismatch_transfusion_reaction',
   'burn',
   'drug_error',
-  'equipment_malfunction',
   'esophageal_intubation',
   'eye_injury',
   'hypothermia',
   'narcotic_overdose',
   'nerve_injury',
   'one_lung_intubation',
+  'pdph',
+  'pneumothorax',
   'prolong_nmb',
   'pulmonary_aspiration',
   'reintubation',
   'total_spinal_block',
   'volume_overload',
 ]);
+
+function formatKpiComplicationLabel(
+  key: PostOpComplicationKey,
+  pc?: PreAnestheticEvaluation['formData']['postOpComplication'] | null,
+): string {
+  if (key === 'hypotension') return 'Hypotension';
+  if (key === 'difficult_intubation') {
+    const grade = pc?.difficultIntubationGrade?.trim();
+    return grade ? `Difficult intubation LV gr ${grade}` : 'Difficult intubation';
+  }
+  if (key === 'pain_score_gt4') {
+    const ps = pc?.painScoreDetail?.trim();
+    return ps ? `Pain score >4 (PS=${ps})` : 'Pain score >4';
+  }
+  if (key === 'other_complication') {
+    const detail = pc?.otherComplicationDetail?.trim();
+    return detail ? `อื่นๆ (${detail})` : 'อื่นๆ';
+  }
+  return POST_OP_ALL_COMPLICATIONS.find((c) => c.key === key)?.label ?? key;
+}
 
 const UNPREPARED_POSTPONE_REASONS = new Set([
   'no_blood',
@@ -511,6 +532,8 @@ const CARDIAC_ARREST_REGEX = /cardiac\s*arrest|หัวใจหยุดเต
 const BLOOD_ERROR_REGEX = /blood\s*mismatch|transfusion\s*reaction|ให้เลือดผิด/i;
 const EQUIPMENT_MALFUNCTION_REGEX = /equipment\s*malfunction|เครื่องมือ.*มีปัญหา|อุปกรณ์.*ขัดข้อง/i;
 const ODS_ADMIT_REGEX = /\badmit\b|พักค้าง|นอน\s*รพ\.?|รับไว้รักษา/i;
+const PREVENTABLE_TEXT_REGEX =
+  /airway\s*injury|dental\s*injury|ฟันโยก|ฟันหัก|awareness|รู้ตัว|burn|แผลไหม้|drug\s*error|ให้ยาผิด|narcotic\s*overdose|overdose|เกินขนาด|esophageal\s*intub|eye\s*injury|corneal|กระจกตา|hypotherm|ตัวเย็น|อุณหภูมิ.*ต่ำ|nerve\s*injury|บาดเจ็บเส้นประสาท|one\s*lung|prolong\s*nmb|หย่อนกล้ามเนื้อค้าง|aspiration|สำลัก|total\s*spinal|volume\s*overload|สารน้ำเกิน|pneumothorax|pdph|ป้องกันได้|preventable/i;
 
 function isOdsOrMisRecord(r: PreAnestheticEvaluation): boolean {
   const haystack = [r.operation, r.diagnosis, r.ward, r.formData?.surgeryPostponement?.note]
@@ -520,7 +543,15 @@ function isOdsOrMisRecord(r: PreAnestheticEvaluation): boolean {
 }
 
 function isOdsOnlyRecord(r: PreAnestheticEvaluation): boolean {
-  const haystack = [r.operation, r.diagnosis, r.ward].filter(Boolean).join(' ');
+  const haystack = [
+    r.operation,
+    r.diagnosis,
+    r.ward,
+    r.formData?.surgeryPostponement?.note,
+    r.formData?.postOpComplication?.remark,
+  ]
+    .filter(Boolean)
+    .join(' ');
   return ODS_ONLY_REGEX.test(haystack);
 }
 
@@ -598,6 +629,22 @@ export function getRecordYearCe(record: PreAnestheticEvaluation): number | null 
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dayKey)) return null;
   const year = Number(dayKey.slice(0, 4));
   return Number.isFinite(year) ? year : null;
+}
+
+/**
+ * Thai fiscal year (ปีงบประมาณ): Oct 1 (year - 1) to Sep 30 (year).
+ * Example: 2026-10-01 .. 2027-09-30 -> Fiscal Year CE 2027 (พ.ศ. 2570 / ปีงบฯ 70).
+ */
+export function getFiscalYearCeFromDayKey(dayKey: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dayKey)) return null;
+  const year = Number(dayKey.slice(0, 4));
+  const month = Number(dayKey.slice(5, 7));
+  if (!Number.isFinite(year) || !Number.isFinite(month)) return null;
+  return month >= 10 ? year + 1 : year;
+}
+
+export function getRecordFiscalYearCe(record: PreAnestheticEvaluation): number | null {
+  return getFiscalYearCeFromDayKey(getRecordDayKey(record));
 }
 
 export function computeAnesthesiaKpiReport(params: {
@@ -717,7 +764,7 @@ export function computeAnesthesiaKpiReport(params: {
   let totalCasesWithComplication = 0;
   let totalComplicationEvents = 0;
 
-  // Build Complication Feed mapped to KPI codes
+  // Build Complication Feed mapped to KPI codes (splitting Intra-op vs Post-op accurately)
   const compFeedMap = new Map<string, KpiPulledComplicationItem>();
   const addToFeed = (
     id: string,
@@ -729,6 +776,9 @@ export function computeAnesthesiaKpiReport(params: {
   ) => {
     const existing = compFeedMap.get(id);
     if (existing) {
+      for (const code of kpiCodes) {
+        if (!existing.kpiCodes.includes(code)) existing.kpiCodes.push(code);
+      }
       if (!existing.cases.some((c) => c.record.id === record.id)) {
         existing.cases.push({ record, reason });
       }
@@ -738,10 +788,30 @@ export function computeAnesthesiaKpiReport(params: {
       id,
       label,
       phaseLabel,
-      kpiCodes,
+      kpiCodes: [...kpiCodes],
       cases: [{ record, reason }],
     });
   };
+
+  // Also check cancelled records for Outcome: cancelled_after_start (KPI 2.3) so none are skipped
+  const activeIdSet = new Set(activeRecords.map((r) => r.id));
+  for (const r of cancelledRecords) {
+    if (activeIdSet.has(r.id)) continue;
+    if (hasOutcomeKey(r, 'cancelled_after_start')) {
+      cancelledAfterStartCases.push({
+        record: r,
+        reason: 'Outcome: Cancelled เคส หลังเริ่มเคส',
+      });
+      addToFeed(
+        'outcome_cancelled_after_start',
+        'Cancelled เคส หลังเริ่มเคส',
+        'Outcome',
+        ['2.3'],
+        r,
+        'ระงับความรู้สึกแล้วไม่ได้ผ่าตัด',
+      );
+    }
+  }
 
   for (const r of activeRecords) {
     const pc = r.formData?.postOpComplication;
@@ -765,15 +835,22 @@ export function computeAnesthesiaKpiReport(params: {
     completenessSum += compPct;
     if (compPct > 60) completenessAbove60Count += 1;
 
+    const hasLegacyOnlyComp =
+      periList.length === 0 &&
+      postList.length === 0 &&
+      (pa?.complicationStatus === 'yes' || Boolean(r.hasComplication));
+
     if (
       r.hasComplication ||
       periList.length > 0 ||
       postList.length > 0 ||
-      pa?.complicationStatus === 'yes'
+      pa?.complicationStatus === 'yes' ||
+      adminErrors.length > 0
     ) {
       totalCasesWithComplication += 1;
     }
-    totalComplicationEvents += periList.length + postList.length;
+    totalComplicationEvents +=
+      periList.length + postList.length + (hasLegacyOnlyComp ? 1 : 0) + adminErrors.length;
 
     // 2.1 Wrong patient / site / side
     if (adminErrors.includes('right_patient') || WRONG_PATIENT_SITE_REGEX.test(detailText)) {
@@ -808,13 +885,14 @@ export function computeAnesthesiaKpiReport(params: {
       );
     }
 
-    // 2.4 Cardiac arrest in ASA I-II
+    // 2.4 Cardiac arrest during surgery (Intra-op / Peri-op) in ASA I-II
     if (r.asaClass === 'I' || r.asaClass === 'II') {
-      const arrest = hasComplicationKey(r, 'cardiac_arrest', CARDIAC_ARREST_REGEX);
-      if (arrest.matched) {
+      const periArrest = periList.includes('cardiac_arrest');
+      const textArrest = CARDIAC_ARREST_REGEX.test(detailText) && !postList.includes('cardiac_arrest');
+      if (periArrest || textArrest) {
         asa12CardiacArrestCases.push({
           record: r,
-          reason: `ASA ${r.asaClass} · Cardiac arrest [${arrest.phaseLabel}]`,
+          reason: `ASA ${r.asaClass} · Cardiac arrest [${periArrest ? 'Peri-op (Intra-op)' : 'หมายเหตุ Intra-op'}]`,
         });
       }
     }
@@ -848,31 +926,46 @@ export function computeAnesthesiaKpiReport(params: {
       });
     }
 
-    // 2.10 Equipment malfunction
-    const equip = hasComplicationKey(r, 'equipment_malfunction', EQUIPMENT_MALFUNCTION_REGEX);
-    if (equip.matched) {
+    // 2.10 Equipment malfunction during surgery (Intra-op / Peri-op)
+    const periEquip = periList.includes('equipment_malfunction');
+    const textEquip =
+      EQUIPMENT_MALFUNCTION_REGEX.test(detailText) && !postList.includes('equipment_malfunction');
+    if (periEquip || textEquip) {
       equipmentMalfunctionCases.push({
         record: r,
-        reason: `Equipment malfunction [${equip.phaseLabel}]`,
+        reason: `Equipment malfunction [${periEquip ? 'Peri-op (Intra-op)' : 'หมายเหตุระหว่างผ่าตัด'}]`,
       });
     }
 
-    // 3.1 Preventable anesthesia complications
+    // 3.1 Preventable anesthesia complications (Intra-op & Post-op preventable keys, Admin error, or preventable detail text)
     const matchedPreventable = new Set<string>();
     for (const k of periList) {
       if (PREVENTABLE_COMPLICATION_KEYS.has(k)) {
-        const lbl = POST_OP_ALL_COMPLICATIONS.find((c) => c.key === k)?.label ?? k;
-        matchedPreventable.add(`${lbl} [Peri-op]`);
+        matchedPreventable.add(`${formatKpiComplicationLabel(k, pc)} [Peri-op]`);
       }
     }
     for (const k of postList) {
       if (PREVENTABLE_COMPLICATION_KEYS.has(k)) {
-        const lbl = POST_OP_ALL_COMPLICATIONS.find((c) => c.key === k)?.label ?? k;
-        matchedPreventable.add(`${lbl} [Post-op]`);
+        matchedPreventable.add(`${formatKpiComplicationLabel(k, pc)} [Post-op]`);
       }
     }
     if (adminErrors.length > 0) {
       matchedPreventable.add('Administration error');
+    }
+    if (
+      hasOutcomeKey(r, 'reintubation') &&
+      !periList.includes('reintubation') &&
+      !postList.includes('reintubation')
+    ) {
+      matchedPreventable.add('Outcome: Reintubation');
+    }
+    if (PREVENTABLE_TEXT_REGEX.test(detailText) && matchedPreventable.size === 0) {
+      matchedPreventable.add(
+        pa?.complicationDetail?.trim() ||
+          pc?.otherComplicationDetail?.trim() ||
+          pc?.remark?.trim() ||
+          'ภาวะแทรกซ้อนที่ป้องกันได้ (ระบุข้อความ)',
+      );
     }
     if (matchedPreventable.size > 0) {
       preventableCompCases.push({
@@ -904,20 +997,18 @@ export function computeAnesthesiaKpiReport(params: {
     }
 
     // 3.5 ODS unplanned overnight admission
-    if (
-      isOdsOnlyRecord(r) &&
-      (hasOutcomeKey(r, 'unplan_icu') || ODS_ADMIT_REGEX.test(detailText))
-    ) {
+    const isOdsUnplanAdmit =
+      isOdsOnlyRecord(r) && (hasOutcomeKey(r, 'unplan_icu') || ODS_ADMIT_REGEX.test(detailText));
+    if (isOdsUnplanAdmit) {
       odsUnplannedAdmitCases.push({
         record: r,
         reason: hasOutcomeKey(r, 'unplan_icu') ? 'ODS + Unplan ICU/Admit' : 'ODS + บันทึก Admit พักค้าง',
       });
     }
 
-    // 3.6 Pain score > 4 context
+    // 3.6 Pain score > 4 post-op context
     const painNum = Number((pa?.painScore ?? '').trim());
     if (
-      periList.includes('pain_score_gt4') ||
       postList.includes('pain_score_gt4') ||
       ((pa?.painScore ?? '').trim() !== '' && Number.isFinite(painNum) && painNum > 4)
     ) {
@@ -925,57 +1016,101 @@ export function computeAnesthesiaKpiReport(params: {
         record: r,
         reason:
           pc?.painScoreDetail?.trim() ||
-          ((pa?.painScore ?? '').trim() ? `Pain score ${pa?.painScore}` : 'Pain score >4'),
+          ((pa?.painScore ?? '').trim() ? `Pain score ${pa?.painScore}` : 'Pain score >4 [Post-op]'),
       });
     }
 
-    // Populate complication feed for ALL keyed peri-op & post-op complications
-    const compSummaryStr = summarizePostOpComplications(pc);
+    // Populate complication feed separated accurately by Intra-op (Peri-op) and Post-op
     for (const item of POST_OP_ALL_COMPLICATIONS) {
       const inPeri = periList.includes(item.key);
       const inPost = postList.includes(item.key);
       if (!inPeri && !inPost) continue;
-      const kpiCodes: string[] = [];
-      if (item.key === 'failed_intubation') kpiCodes.push('2.2');
-      if (item.key === 'cardiac_arrest' && (r.asaClass === 'I' || r.asaClass === 'II')) {
-        kpiCodes.push('2.4');
+
+      const shortLabel = formatKpiComplicationLabel(item.key, pc);
+
+      if (inPeri) {
+        const periKpiCodes: string[] = [];
+        if (item.key === 'failed_intubation') periKpiCodes.push('2.2');
+        if (item.key === 'cardiac_arrest' && (r.asaClass === 'I' || r.asaClass === 'II')) {
+          periKpiCodes.push('2.4');
+        }
+        if (item.key === 'blood_mismatch_transfusion_reaction') periKpiCodes.push('2.5');
+        if (item.key === 'drug_error' && isLevelEPlus) periKpiCodes.push('2.8');
+        if (item.key === 'equipment_malfunction') periKpiCodes.push('2.10');
+        if (PREVENTABLE_COMPLICATION_KEYS.has(item.key)) periKpiCodes.push('3.1');
+        if (item.key === 'reintubation') periKpiCodes.push('3.2');
+
+        addToFeed(
+          `comp_${item.key}_peri`,
+          shortLabel,
+          'Intra-op',
+          periKpiCodes,
+          r,
+          `${shortLabel} [Peri-op]`,
+        );
       }
-      if (item.key === 'blood_mismatch_transfusion_reaction') kpiCodes.push('2.5');
-      if (item.key === 'drug_error' && isLevelEPlus) kpiCodes.push('2.8');
-      if (item.key === 'equipment_malfunction') kpiCodes.push('2.10');
-      if (PREVENTABLE_COMPLICATION_KEYS.has(item.key)) kpiCodes.push('3.1');
-      if (item.key === 'reintubation') kpiCodes.push('3.2');
-      if (item.key === 'pain_score_gt4') kpiCodes.push('3.6');
 
-      const shortLabel =
-        item.key === 'hypotension'
-          ? 'Hypotension'
-          : item.key === 'difficult_intubation'
-            ? 'Difficult intubation'
-            : item.key === 'pain_score_gt4'
-              ? 'Pain score >4'
-              : item.label;
+      if (inPost) {
+        const postKpiCodes: string[] = [];
+        if (item.key === 'failed_intubation') postKpiCodes.push('2.2');
+        if (item.key === 'blood_mismatch_transfusion_reaction') postKpiCodes.push('2.5');
+        if (item.key === 'drug_error' && isLevelEPlus) postKpiCodes.push('2.8');
+        if (PREVENTABLE_COMPLICATION_KEYS.has(item.key)) postKpiCodes.push('3.1');
+        if (item.key === 'reintubation') postKpiCodes.push('3.2');
+        if (item.key === 'pain_score_gt4') postKpiCodes.push('3.6');
 
-      const phaseLabel = inPeri && inPost ? 'Peri/Post-op' : inPeri ? 'Peri-op' : 'Post-op';
-      addToFeed(
-        `comp_${item.key}`,
-        shortLabel,
-        phaseLabel,
-        kpiCodes,
-        r,
-        compSummaryStr || `${shortLabel} [${phaseLabel}]`,
-      );
+        addToFeed(
+          `comp_${item.key}_post`,
+          shortLabel,
+          'Post-op',
+          postKpiCodes,
+          r,
+          `${shortLabel} [Post-op]`,
+        );
+      }
     }
 
     // Add legacy complication status === 'yes' if no structured checkboxes were checked
     if (pa?.complicationStatus === 'yes' && periList.length === 0 && postList.length === 0) {
+      const legacyKpiCodes: string[] = [];
+      if (WRONG_PATIENT_SITE_REGEX.test(detailText)) legacyKpiCodes.push('2.1');
+      if (FAILED_INTUBATION_REGEX.test(detailText)) legacyKpiCodes.push('2.2');
+      if (
+        (r.asaClass === 'I' || r.asaClass === 'II') &&
+        CARDIAC_ARREST_REGEX.test(detailText)
+      ) {
+        legacyKpiCodes.push('2.4');
+      }
+      if (BLOOD_ERROR_REGEX.test(detailText)) legacyKpiCodes.push('2.5');
+      if (isLevelEPlus && /\bhad\b|high\s*alert/i.test(detailText)) legacyKpiCodes.push('2.8');
+      if (EQUIPMENT_MALFUNCTION_REGEX.test(detailText)) legacyKpiCodes.push('2.10');
+      if (PREVENTABLE_TEXT_REGEX.test(detailText)) legacyKpiCodes.push('3.1');
+      if (REINTUBATION_REGEX.test(detailText)) legacyKpiCodes.push('3.2');
+      if (isOdsOnlyRecord(r) && ODS_ADMIT_REGEX.test(detailText)) legacyKpiCodes.push('3.5');
+
       addToFeed(
         'legacy_comp',
         pa.complicationDetail?.trim() || 'ภาวะแทรกซ้อนหลังผ่าตัด (ระบุข้อความ)',
         'Post-op',
-        [],
+        legacyKpiCodes,
         r,
         pa.complicationDetail?.trim() || 'ระบุมี Complication ในหน้า Post-op',
+      );
+    }
+
+    // Add administration errors if recorded
+    if (adminErrors.length > 0) {
+      const adminKpiCodes: string[] = [];
+      if (adminErrors.includes('right_patient')) adminKpiCodes.push('2.1');
+      if (isLevelEPlus) adminKpiCodes.push('2.8');
+      adminKpiCodes.push('3.1');
+      addToFeed(
+        'comp_admin_error',
+        'Administration error',
+        'Post-op',
+        adminKpiCodes,
+        r,
+        `Administration error (${adminErrors.length} รายการ)`,
       );
     }
 
@@ -984,7 +1119,15 @@ export function computeAnesthesiaKpiReport(params: {
       if (oKey === 'cancelled_after_start' || oKey === 'reintubation') continue;
       const opt = POST_OP_OUTCOME_OPTIONS.find((o) => o.key === oKey);
       if (!opt) continue;
-      addToFeed(`outcome_${oKey}`, opt.label, 'Outcome', [], r, `Outcome: ${opt.label}`);
+      const outcomeKpiCodes = oKey === 'unplan_icu' && isOdsOnlyRecord(r) ? ['3.5'] : [];
+      addToFeed(
+        `outcome_${oKey}`,
+        opt.label,
+        'Outcome',
+        outcomeKpiCodes,
+        r,
+        `Outcome: ${opt.label}`,
+      );
     }
   }
 
@@ -1403,9 +1546,13 @@ export function computeFiveYearKpiReport(params: {
     yearCount = 5,
   } = params;
 
-  const currentYearCe = Number(todayIso.slice(0, 4)) || new Date().getFullYear();
+  const fallbackNow = new Date();
+  const fallbackFiscalYearCe =
+    fallbackNow.getMonth() + 1 >= 10
+      ? fallbackNow.getFullYear() + 1
+      : fallbackNow.getFullYear();
+  const currentFiscalYearCe = getFiscalYearCeFromDayKey(todayIso) ?? fallbackFiscalYearCe;
   const safeYearCount = Math.max(1, Math.min(10, Math.round(yearCount)));
-  const startYearCe = currentYearCe - (safeYearCount - 1);
 
   let excludedFutureCount = 0;
   const activeUpToCutoff = allActiveRecords.filter((r) => {
@@ -1419,12 +1566,16 @@ export function computeFiveYearKpiReport(params: {
     return ok;
   });
 
+  const todayYearBeShort = String(Number(todayIso.slice(0, 4)) + 543).slice(-2);
+  const todayShort = `${Number(todayIso.slice(8, 10))}/${Number(todayIso.slice(5, 7))}/${todayYearBeShort}`;
+
+  const startFiscalYearCe = currentFiscalYearCe - (safeYearCount - 1);
   const years: KpiYearColumnReport[] = [];
-  for (let y = startYearCe; y <= currentYearCe; y += 1) {
+  for (let y = startFiscalYearCe; y <= currentFiscalYearCe; y += 1) {
     const yearKey = String(y);
-    const isCurrentYear = y === currentYearCe;
-    const yearActive = activeUpToCutoff.filter((r) => getRecordYearCe(r) === y);
-    const yearCancelled = cancelledUpToCutoff.filter((r) => getRecordYearCe(r) === y);
+    const isCurrentYear = y === currentFiscalYearCe;
+    const yearActive = activeUpToCutoff.filter((r) => getRecordFiscalYearCe(r) === y);
+    const yearCancelled = cancelledUpToCutoff.filter((r) => getRecordFiscalYearCe(r) === y);
     const manualCountRaw = annualPatientCounts[yearKey];
     const manualPatientCount =
       manualCountRaw !== null &&
@@ -1442,9 +1593,11 @@ export function computeFiveYearKpiReport(params: {
       todayIso,
     });
 
+    const startBeShort = String(y - 1 + 543).slice(-2);
+    const endBeShort = String(y + 543).slice(-2);
     const cutoffLabel = isCurrentYear
-      ? `ถึง ${Number(todayIso.slice(8, 10))}/${Number(todayIso.slice(5, 7))}/${String(y + 543).slice(-2)}`
-      : `ทั้งปี ${y + 543}`;
+      ? `ต.ค. ${startBeShort} – ${todayShort}`
+      : `ต.ค. ${startBeShort} – ก.ย. ${endBeShort}`;
 
     years.push({
       yearCe: y,
@@ -1460,7 +1613,7 @@ export function computeFiveYearKpiReport(params: {
 
   return {
     cutoffIso: todayIso,
-    currentYearCe,
+    currentYearCe: currentFiscalYearCe,
     years,
     excludedFutureCount,
   };

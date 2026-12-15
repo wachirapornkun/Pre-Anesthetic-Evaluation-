@@ -388,7 +388,7 @@ export function CaseFolderSidebar({
       </div>
 
       {/* Folder Tree Body */}
-      <div className="flex-1 overflow-y-auto max-h-[calc(100vh-290px)] divide-y divide-pborder">
+      <div className="flex-1 overflow-y-auto max-h-[calc(100dvh-290px)] divide-y divide-pborder">
         {hasActiveFilters && activeRecordExists && !activeRecordVisible && totalFiltered > 0 && (
           <div className="px-3 py-2 bg-pyellow-50 border-b border-pyellow-200 flex items-center justify-between gap-2 text-[11px] text-pyellow-800">
             <span>ใบเยี่ยมที่เปิดอยู่ถูกซ่อนโดยตัวกรอง</span>

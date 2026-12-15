@@ -134,15 +134,15 @@ export function ThaiDateInput({
 
   useEffect(() => {
     if (!isOpen) return;
-    const handleMouseDown = (e: MouseEvent) => {
+    const handlePointerDown = (e: PointerEvent) => {
       const target = e.target as Node | null;
       if (!target) return;
       if (wrapperRef.current?.contains(target)) return;
       if (popoverRef.current?.contains(target)) return;
       setIsOpen(false);
     };
-    document.addEventListener('mousedown', handleMouseDown);
-    return () => document.removeEventListener('mousedown', handleMouseDown);
+    document.addEventListener('pointerdown', handlePointerDown);
+    return () => document.removeEventListener('pointerdown', handlePointerDown);
   }, [isOpen]);
 
   const commitTypedValue = (raw: string) => {

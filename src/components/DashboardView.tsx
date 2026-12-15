@@ -238,7 +238,8 @@ export function DashboardView({
   onSelectRecordPostOp,
   isLoading,
 }: DashboardViewProps) {
-  const [monthFilter, setMonthFilter] = useState<string>('ALL');
+  const currentCalendarMonthKey = getTodayIsoDate().slice(0, 7);
+  const [monthFilter, setMonthFilter] = useState<string>(() => currentCalendarMonthKey);
   const [scheduleFilter, setScheduleFilter] = useState<'ALL' | 'elective' | 'emergency'>('ALL');
   const [wardFilter, setWardFilter] = useState<string>('ALL');
   const [operationFilter, setOperationFilter] = useState<string>('ALL');
@@ -421,7 +422,7 @@ export function DashboardView({
   );
 
   const hasActiveFilters =
-    monthFilter !== 'ALL' ||
+    monthFilter !== currentCalendarMonthKey ||
     scheduleFilter !== 'ALL' ||
     wardFilter !== 'ALL' ||
     operationFilter !== 'ALL' ||
@@ -433,7 +434,7 @@ export function DashboardView({
     cancelledReasonFilter !== null;
 
   const resetFilters = () => {
-    setMonthFilter('ALL');
+    setMonthFilter(currentCalendarMonthKey);
     setScheduleFilter('ALL');
     setWardFilter('ALL');
     setOperationFilter('ALL');
@@ -576,6 +577,7 @@ export function DashboardView({
 
   const availableMonths = useMemo(() => {
     const counts = new Map<string, number>();
+    counts.set(currentCalendarMonthKey, 0);
     baseFilteredBeforeMonth.forEach((r) => {
       const mKey = getRecordMonthKey(r);
       counts.set(mKey, (counts.get(mKey) || 0) + 1);
@@ -595,7 +597,7 @@ export function DashboardView({
         if (b.monthKey === 'UNDATED') return -1;
         return b.monthKey.localeCompare(a.monthKey);
       });
-  }, [baseFilteredBeforeMonth, cancelledScopedBeforeMonth]);
+  }, [baseFilteredBeforeMonth, cancelledScopedBeforeMonth, currentCalendarMonthKey]);
 
   const scopedActiveBeforeMonth = useMemo(
     () =>
@@ -1733,7 +1735,7 @@ export function DashboardView({
             const canGoNext =
               datedMonths.length > 0 && monthFilter !== 'ALL' && currentIdx > 0;
             return (
-              <div className="inline-flex items-center gap-1 text-xs">
+              <div className="inline-flex flex-wrap items-center gap-1 text-xs">
                 <span className="inline-flex items-center gap-1 font-medium text-slate-600 whitespace-nowrap">
                   <Calendar className="w-3.5 h-3.5 text-pblue-600" />
                   เดือน
@@ -1764,7 +1766,9 @@ export function DashboardView({
                   </option>
                   {availableMonths.map((m) => (
                     <option key={m.monthKey} value={m.monthKey}>
-                      {m.fullLabel} ({m.count} ราย)
+                      {m.monthKey === currentCalendarMonthKey
+                        ? `เดือนปัจจุบัน · ${m.fullLabel} (${m.count} ราย)`
+                        : `${m.fullLabel} (${m.count} ราย)`}
                     </option>
                   ))}
                 </select>
@@ -1781,6 +1785,24 @@ export function DashboardView({
                 >
                   <ChevronRight className="w-3.5 h-3.5" />
                 </button>
+                {monthFilter !== currentCalendarMonthKey && (
+                  <button
+                    type="button"
+                    onClick={() => setMonthFilter(currentCalendarMonthKey)}
+                    className="px-2 py-1 rounded-md border border-pblue-200 bg-pblue-50 text-pblue-800 hover:bg-pblue-100 text-[11px] font-semibold whitespace-nowrap transition-colors"
+                  >
+                    เดือนปัจจุบัน
+                  </button>
+                )}
+                {monthFilter !== 'ALL' && (
+                  <button
+                    type="button"
+                    onClick={() => setMonthFilter('ALL')}
+                    className="px-2 py-1 rounded-md border border-pborder bg-slate-50 text-slate-700 hover:bg-slate-100 text-[11px] font-medium whitespace-nowrap transition-colors"
+                  >
+                    ดูทุกเดือน
+                  </button>
+                )}
               </div>
             );
           })()}

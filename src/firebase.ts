@@ -1,9 +1,13 @@
 import { initializeApp } from 'firebase/app';
 import {
+  Auth,
   browserLocalPersistence,
+  browserPopupRedirectResolver,
+  browserSessionPersistence,
   getAuth,
   GoogleAuthProvider,
-  setPersistence,
+  indexedDBLocalPersistence,
+  initializeAuth,
   User,
 } from 'firebase/auth';
 import {
@@ -24,10 +28,24 @@ const app = initializeApp(firebaseConfig);
 // giving fast WebChannel streaming while still automatically falling back to long-polling
 // behind buffering proxies/hospital firewalls (avoiding 10s timeouts caused by forcing XHR long-polling).
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-export const auth = getAuth(app);
-setPersistence(auth, browserLocalPersistence).catch(() => {
-  // Fallback safely in browsers/webviews that restrict local storage persistence
-});
+
+function createPersistentAuth(): Auth {
+  try {
+    return initializeAuth(app, {
+      persistence: [
+        indexedDBLocalPersistence,
+        browserLocalPersistence,
+        browserSessionPersistence,
+      ],
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+  } catch {
+    // Fallback if Auth was already initialized (e.g. module reload)
+    return getAuth(app);
+  }
+}
+
+export const auth = createPersistentAuth();
 
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -48,6 +66,14 @@ export function isRunningInIframe(): boolean {
 export function isGoogleProviderUser(user: User | null | undefined): boolean {
   if (!user) return false;
   return Boolean(user.providerData?.some((provider) => provider.providerId === 'google.com'));
+}
+
+export function isIosOrIpadOs(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  if (/iPad|iPhone|iPod/i.test(ua)) return true;
+  // iPadOS 13+ Safari identifies as Macintosh with touch points
+  return /Macintosh/i.test(ua) && (navigator.maxTouchPoints ?? 0) > 1;
 }
 
 export function isCloudAuthorizedUser(user: User | null | undefined): boolean {
@@ -200,14 +226,18 @@ export function getFriendlyAuthErrorMessage(error: unknown): string {
     case 'auth/unauthorized-domain':
       return `โดเมนนี้ (${host || 'ไม่ทราบโดเมน'}) ยังไม่ได้รับอนุญาตให้เข้าสู่ระบบใน Firebase — กรุณาเปิดผ่านลิงก์หลัก ${PUBLISHED_APP_URL} หรือเพิ่มโดเมนนี้ใน Firebase Console → Authentication → Settings → Authorized domains`;
     case 'auth/popup-blocked':
-      return 'เบราว์เซอร์บล็อกหน้าต่างป๊อปอัป Google — กรุณากดปุ่ม "เข้าสู่ระบบ Google แบบเต็มหน้า (สำหรับมือถือ / Safari)" ด้านล่าง หรืออนุญาต Pop-up ในเบราว์เซอร์';
+      return isIosOrIpadOs()
+        ? 'Safari บน iPad / iPhone บล็อกหน้าต่าง Google Pop-up — กรุณากด "อนุญาต (Allow)" เมื่อระบบถาม หรือเข้าไปที่ Settings > Safari > ปิด "Block Pop-ups" แล้วกดเข้าสู่ระบบอีกครั้ง (หรือใช้อีเมล/รหัสผ่านด้านล่างซึ่งไม่ติดบล็อก Pop-up)'
+        : 'เบราว์เซอร์บล็อกหน้าต่างป๊อปอัป Google — กรุณากดปุ่ม "เข้าสู่ระบบ Google แบบเต็มหน้า" ด้านล่าง หรืออนุญาต Pop-up ในเบราว์เซอร์';
     case 'auth/operation-not-supported-in-this-environment':
     case 'auth/missing-initial-state':
       return 'เบราว์เซอร์หรือโหมดส่วนตัว (Private/Incognito) ปิดกั้นพื้นที่เก็บข้อมูลชั่วคราว — กรุณาเปิดลิงก์ใน Chrome หรือ Safari โหมดปกติ แล้วลองเข้าสู่ระบบอีกครั้ง';
     case 'auth/cancelled-popup-request':
       return 'มีหน้าต่างเข้าสู่ระบบเปิดค้างอยู่ กรุณาลองกดปุ่มเข้าสู่ระบบอีกครั้ง';
     case 'auth/popup-closed-by-user':
-      return 'หน้าต่างเข้าสู่ระบบ Google ถูกปิดก่อนเสร็จสิ้น — หากใช้ iPhone/มือถือ แนะนำกดปุ่ม "เข้าสู่ระบบ Google แบบเต็มหน้า" ด้านล่างแทน';
+      return isIosOrIpadOs()
+        ? 'หน้าต่างเข้าสู่ระบบ Google ถูกปิดก่อนเสร็จสิ้น — กรุณากดเข้าสู่ระบบ Google อีกครั้ง หรือเข้าสู่ระบบด้วยอีเมลและรหัสผ่านด้านล่างแทน'
+        : 'หน้าต่างเข้าสู่ระบบ Google ถูกปิดก่อนเสร็จสิ้น — หากใช้ Android แนะนำกดปุ่ม "เข้าสู่ระบบ Google แบบเต็มหน้า" ด้านล่างแทน';
     case 'auth/network-request-failed':
       return 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ยืนยันตัวตนได้ กรุณาตรวจสอบอินเทอร์เน็ต หรือลองเปลี่ยนจาก Wi-Fi โรงพยาบาลเป็นเน็ตมือถือ';
     case 'auth/internal-error':

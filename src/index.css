@@ -67,8 +67,15 @@
       radial-gradient(circle at 8% 0%, rgba(197, 226, 248, 0.34), transparent 36%),
       radial-gradient(circle at 92% 4%, rgba(245, 204, 224, 0.28), transparent 34%),
       radial-gradient(circle at 50% 100%, rgba(194, 232, 212, 0.22), transparent 42%);
-    background-attachment: fixed;
     color: #243040;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: contain;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    body {
+      background-attachment: fixed;
+    }
   }
 
   .tabular-nums {

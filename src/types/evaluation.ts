@@ -643,6 +643,7 @@ export type SurgeryPostponementReasonKey =
   | 'patient_not_ready'
   | 'anesthesia_not_ready'
   | 'or_schedule'
+  | 'changed_to_la'
   | 'other';
 
 export interface SurgeryPostponementReasonOption {
@@ -681,6 +682,11 @@ export const SURGERY_POSTPONEMENT_REASON_OPTIONS: SurgeryPostponementReasonOptio
     key: 'or_schedule',
     label: 'คิวห้องผ่าตัด / ทีมผ่าตัดเลื่อน',
     shortLabel: 'คิว OR / ทีมผ่าตัดเลื่อน',
+  },
+  {
+    key: 'changed_to_la',
+    label: 'เปลี่ยนเป็น LA',
+    shortLabel: 'เปลี่ยนเป็น LA',
   },
   { key: 'other', label: 'อื่นๆ (ระบุ)', shortLabel: 'อื่นๆ' },
 ];

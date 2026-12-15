@@ -76,8 +76,8 @@ import {
   getFriendlyAuthErrorMessage,
   getFriendlyFirestoreErrorMessage,
   googleProvider,
-  handleFirestoreError,
   isCloudAuthorizedUser,
+  isIosOrIpadOs,
   isRunningInIframe,
   logFirestoreError,
   OperationType,
@@ -155,8 +155,116 @@ const ACTIVE_DRAFT_STORAGE_KEY = 'bph_active_draft_v1';
 const ACTIVE_DRAFT_DIRTY_STORAGE_KEY = 'bph_active_draft_dirty_v1';
 const UNSYNCED_LOCAL_IDS_STORAGE_KEY = 'bph_unsynced_local_ids_v1';
 const SYNCED_CLOUD_IDS_STORAGE_KEY = 'bph_synced_cloud_ids_v1';
+const OFFLINE_BYPASS_STORAGE_KEY = 'bph_offline_bypass_v1';
+const PENDING_REDIRECT_STORAGE_KEY = 'bph_pending_google_redirect_v1';
 const SHARED_EVALUATION_STATUSES = ['draft', 'evaluated', 'post_op_completed', 'locked'] as const;
 export const CLOUD_EVALUATIONS_QUERY_LIMIT = 2500;
+const LOCAL_CACHE_MAX_CLOUD_MIRROR = 60;
+const LOCAL_CACHE_MAX_JSON_CHARS = 1_200_000;
+
+function loadOfflineBypassPreference(): boolean {
+  try {
+    if (typeof window !== 'undefined') {
+      if (window.sessionStorage?.getItem(OFFLINE_BYPASS_STORAGE_KEY) === '1') return true;
+      if (window.localStorage?.getItem(OFFLINE_BYPASS_STORAGE_KEY) === '1') return true;
+    }
+  } catch {
+    // ignore storage access errors
+  }
+  return false;
+}
+
+function persistOfflineBypassPreference(enabled: boolean) {
+  try {
+    if (typeof window === 'undefined') return;
+    if (enabled) {
+      window.sessionStorage?.setItem(OFFLINE_BYPASS_STORAGE_KEY, '1');
+      window.localStorage?.setItem(OFFLINE_BYPASS_STORAGE_KEY, '1');
+    } else {
+      window.sessionStorage?.removeItem(OFFLINE_BYPASS_STORAGE_KEY);
+      window.localStorage?.removeItem(OFFLINE_BYPASS_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage access errors
+  }
+}
+
+function markPendingGoogleRedirect(pending: boolean) {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return;
+    if (pending) {
+      window.sessionStorage.setItem(PENDING_REDIRECT_STORAGE_KEY, String(Date.now()));
+    } else {
+      window.sessionStorage.removeItem(PENDING_REDIRECT_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage access errors
+  }
+}
+
+function consumePendingGoogleRedirect(): boolean {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return false;
+    const raw = window.sessionStorage.getItem(PENDING_REDIRECT_STORAGE_KEY);
+    window.sessionStorage.removeItem(PENDING_REDIRECT_STORAGE_KEY);
+    if (!raw) return false;
+    const ts = Number(raw);
+    return Number.isFinite(ts) && Date.now() - ts < 5 * 60 * 1000;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Builds a bounded localStorage JSON payload that ALWAYS keeps 100% of unsynced/local-only
+ * records while capping already-synced Cloud mirrors so Safari/iPadOS never hits the 5MB
+ * quota limit (which would break Firebase Auth persistence and crash/reload the tab).
+ */
+function buildBoundedLocalRecordsJson(
+  list: PreAnestheticEvaluation[],
+  options: {
+    unsyncedIds: Set<string>;
+    inFlightIds: Set<string>;
+    knownCloudIds: Set<string>;
+    dirtyId: string | null;
+  },
+): { json: string; unsyncedOnlyJson: string } {
+  type CompactRecord = ReturnType<typeof compactEvaluationForFirestore>;
+  const priorityItems: CompactRecord[] = [];
+  const mirrorItems: CompactRecord[] = [];
+
+  for (const item of list) {
+    const isPriority =
+      options.unsyncedIds.has(item.id) ||
+      options.inFlightIds.has(item.id) ||
+      options.dirtyId === item.id ||
+      !options.knownCloudIds.has(item.id);
+    if (isPriority) {
+      priorityItems.push(compactEvaluationForFirestore(item));
+    } else if (mirrorItems.length < LOCAL_CACHE_MAX_CLOUD_MIRROR) {
+      mirrorItems.push(compactEvaluationForFirestore(item));
+    }
+  }
+
+  const unsyncedOnlyJson = JSON.stringify(priorityItems);
+  if (unsyncedOnlyJson.length >= LOCAL_CACHE_MAX_JSON_CHARS || mirrorItems.length === 0) {
+    return { json: unsyncedOnlyJson, unsyncedOnlyJson };
+  }
+
+  // Incrementally include recent synced Cloud mirrors up to budget
+  const selected = [...priorityItems];
+  let approxChars = unsyncedOnlyJson.length;
+  for (const mirror of mirrorItems) {
+    const serialized = JSON.stringify(mirror);
+    if (approxChars + serialized.length + 1 > LOCAL_CACHE_MAX_JSON_CHARS) {
+      break;
+    }
+    selected.push(mirror);
+    approxChars += serialized.length + 1;
+  }
+
+  return { json: JSON.stringify(selected), unsyncedOnlyJson };
+}
 
 function loadIdSetFromStorage(key: string): Set<string> {
   try {
@@ -346,7 +454,7 @@ export default function App() {
   const toolsMenuRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!isToolsMenuOpen) return;
-    const handlePointerDown = (e: MouseEvent) => {
+    const handlePointerDown = (e: PointerEvent) => {
       if (toolsMenuRef.current && !toolsMenuRef.current.contains(e.target as Node)) {
         setIsToolsMenuOpen(false);
       }
@@ -354,10 +462,10 @@ export default function App() {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setIsToolsMenuOpen(false);
     };
-    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('pointerdown', handlePointerDown);
     document.addEventListener('keydown', handleKeyDown);
     return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('pointerdown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, [isToolsMenuOpen]);
@@ -376,7 +484,13 @@ export default function App() {
     reason: 'iframe_sandbox' | 'in_app_browser' | 'browser_blocked';
   } | null>(null);
   const printSourceRef = useRef<HTMLDivElement | null>(null);
-  const [allowOfflineBypass, setAllowOfflineBypass] = useState(false);
+  const [allowOfflineBypass, setAllowOfflineBypass] = useState<boolean>(() =>
+    loadOfflineBypassPreference(),
+  );
+  const updateAllowOfflineBypass = (next: boolean) => {
+    setAllowOfflineBypass(next);
+    persistOfflineBypassPreference(next);
+  };
   const isVerifiedCloudUser = Boolean(user && isEmailVerified);
   const [cloudRecords, setCloudRecords] = useState<PreAnestheticEvaluation[]>([]);
   const [cloudDocBytesById, setCloudDocBytesById] = useState<Record<string, number>>({});
@@ -431,6 +545,7 @@ export default function App() {
   cloudRecordsRef.current = cloudRecords;
   const localRecordsRef = useRef<PreAnestheticEvaluation[]>(localRecords);
   localRecordsRef.current = localRecords;
+  const lastPersistedLocalJsonRef = useRef<string | null>(null);
   const [isNewFormModalOpen, setIsNewFormModalOpen] = useState(false);
   const [newFormDraft, setNewFormDraft] = useState<NewFormScheduleDraft>(() => ({
     hn: '',
@@ -602,43 +717,91 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Persist compacted local evaluations to browser localStorage to minimize quota usage
-  useEffect(() => {
+  const persistBoundedLocalRecordsNow = (list: PreAnestheticEvaluation[]) => {
     try {
-      const compactList = localRecords.map((rec) => compactEvaluationForFirestore(rec));
-      localStorage.setItem(LOCAL_RECORDS_STORAGE_KEY, JSON.stringify(compactList));
+      const { json, unsyncedOnlyJson } = buildBoundedLocalRecordsJson(list, {
+        unsyncedIds: unsyncedLocalIdsRef.current,
+        inFlightIds: new Set(inFlightWritesRef.current.keys()),
+        knownCloudIds: knownCloudIdsRef.current,
+        dirtyId: dirtyFormIdRef.current,
+      });
+      if (json === lastPersistedLocalJsonRef.current) return;
+      try {
+        localStorage.setItem(LOCAL_RECORDS_STORAGE_KEY, json);
+        lastPersistedLocalJsonRef.current = json;
+      } catch {
+        // On tight Safari 5MB quota, fall back to storing ONLY unsynced/local-only records
+        try {
+          localStorage.setItem(LOCAL_RECORDS_STORAGE_KEY, unsyncedOnlyJson);
+          lastPersistedLocalJsonRef.current = unsyncedOnlyJson;
+        } catch {
+          // ignore if storage completely unavailable
+        }
+      }
     } catch {
-      // ignore storage quota errors
+      // ignore serialization errors
     }
-  }, [localRecords]);
+  };
 
-  // Auto-save active form draft so unsaved work is never lost on refresh
-  useEffect(() => {
+  const persistActiveDraftNow = (form: PreAnestheticEvaluation) => {
     try {
       const hasDraftInput = Boolean(
-        currentForm.patientName.trim() ||
-          currentForm.hn.trim() ||
-          currentForm.an.trim() ||
-          currentForm.diagnosis.trim() ||
-          currentForm.operation.trim(),
+        form.patientName.trim() ||
+          form.hn.trim() ||
+          form.an.trim() ||
+          form.diagnosis.trim() ||
+          form.operation.trim(),
       );
       if (hasDraftInput) {
-        localStorage.setItem(ACTIVE_DRAFT_STORAGE_KEY, JSON.stringify(currentForm));
+        localStorage.setItem(ACTIVE_DRAFT_STORAGE_KEY, JSON.stringify(form));
       } else {
         localStorage.removeItem(ACTIVE_DRAFT_STORAGE_KEY);
       }
     } catch {
       // ignore storage quota errors
     }
+  };
+
+  const flushLocalStorageCaches = () => {
+    persistBoundedLocalRecordsNow(localRecordsRef.current);
+    persistActiveDraftNow(currentFormRef.current);
+  };
+
+  // Persist bounded local evaluations to browser localStorage (debounced to avoid iPad/mobile main-thread thrash)
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      persistBoundedLocalRecordsNow(localRecords);
+    }, 350);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [localRecords]);
+
+  // Auto-save active form draft so unsaved work is never lost on refresh (debounced so typing stays smooth)
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      persistActiveDraftNow(currentForm);
+    }, 300);
+    return () => clearTimeout(timer);
   }, [currentForm]);
 
   // Complete any pending mobile Google redirect sign-in on startup
   useEffect(() => {
     let active = true;
+    const hadPendingRedirect = consumePendingGoogleRedirect();
     getRedirectResult(auth)
       .then((cred) => {
-        if (!active || !cred?.user) return;
-        void handleAuthSuccess(cred.user);
+        if (!active) return;
+        if (cred?.user) {
+          void handleAuthSuccess(cred.user);
+          return;
+        }
+        if (hadPendingRedirect && !auth.currentUser) {
+          const msg = isIosOrIpadOs()
+            ? 'Safari บน iPad/iPhone บล็อกการเปลี่ยนหน้ากลับจาก Google — กรุณากดปุ่ม "เข้าสู่ระบบด้วยบัญชี Google" ด้านบนแล้วเลือก "อนุญาต (Allow)" หรือเข้าสู่ระบบด้วยอีเมล/รหัสผ่านด้านล่าง'
+            : 'เบราว์เซอร์ไม่ได้ส่งสถานะการเข้าสู่ระบบ Google กลับมา (อาจเกิดจากโหมดส่วนตัวหรือการบล็อกคุกกี้) กรุณาลองกดปุ่ม Google อีกครั้งหรือใช้อีเมล/รหัสผ่าน';
+          setCloudError(msg);
+          showNotice('error', msg);
+        }
       })
       .catch((error) => {
         if (!active) return;
@@ -700,7 +863,7 @@ export default function App() {
         setIsEmailVerified(authorized);
         setAuthReady(true);
         if (authorized) {
-          setAllowOfflineBypass(false);
+          updateAllowOfflineBypass(false);
           setIsAuthModalOpen(false);
         } else {
           setCloudRecords([]);
@@ -747,12 +910,7 @@ export default function App() {
     );
     localRecordsRef.current = next;
     setLocalRecords(next);
-    try {
-      const compactList = next.map((item) => compactEvaluationForFirestore(item));
-      localStorage.setItem(LOCAL_RECORDS_STORAGE_KEY, JSON.stringify(compactList));
-    } catch {
-      // ignore storage quota errors
-    }
+    persistBoundedLocalRecordsNow(next);
   };
 
   const applyCloudSnapshot = (
@@ -1106,10 +1264,14 @@ export default function App() {
       }
       showNotice('success', 'อัปเดตรายการยากลุ่มโรคเรียบร้อย');
     } catch (error) {
-      handleFirestoreError(
+      logFirestoreError(
         error,
         hasCloudCatalog ? OperationType.UPDATE : OperationType.CREATE,
         catalogPath,
+      );
+      showNotice(
+        'error',
+        `บันทึกรายการยาในเครื่องแล้ว แต่ซิงค์ขึ้น Cloud ไม่สำเร็จ (${getFriendlyFirestoreErrorMessage(error)})`,
       );
     }
   };
@@ -1186,10 +1348,14 @@ export default function App() {
       }
       showNotice('success', 'อัปเดตรายการหอผู้ป่วยเรียบร้อย');
     } catch (error) {
-      handleFirestoreError(
+      logFirestoreError(
         error,
         hasCloudWardCatalog ? OperationType.UPDATE : OperationType.CREATE,
         wardCatalogPath,
+      );
+      showNotice(
+        'error',
+        `บันทึกรายการหอผู้ป่วยในเครื่องแล้ว แต่ซิงค์ขึ้น Cloud ไม่สำเร็จ (${getFriendlyFirestoreErrorMessage(error)})`,
       );
     }
   };
@@ -1266,10 +1432,14 @@ export default function App() {
       }
       showNotice('success', 'อัปเดตรายชื่อแพทย์ผ่าตัดเรียบร้อย');
     } catch (error) {
-      handleFirestoreError(
+      logFirestoreError(
         error,
         hasCloudSurgeonCatalog ? OperationType.UPDATE : OperationType.CREATE,
         surgeonCatalogPath,
+      );
+      showNotice(
+        'error',
+        `บันทึกรายชื่อแพทย์ในเครื่องแล้ว แต่ซิงค์ขึ้น Cloud ไม่สำเร็จ (${getFriendlyFirestoreErrorMessage(error)})`,
       );
     }
   };
@@ -1346,10 +1516,14 @@ export default function App() {
       }
       showNotice('success', 'อัปเดตตัวเลือกการให้ออกซิเจนเรียบร้อย');
     } catch (error) {
-      handleFirestoreError(
+      logFirestoreError(
         error,
         hasCloudOxygenCatalog ? OperationType.UPDATE : OperationType.CREATE,
         oxygenCatalogPath,
+      );
+      showNotice(
+        'error',
+        `บันทึกตัวเลือกออกซิเจนในเครื่องแล้ว แต่ซิงค์ขึ้น Cloud ไม่สำเร็จ (${getFriendlyFirestoreErrorMessage(error)})`,
       );
     }
   };
@@ -1426,10 +1600,14 @@ export default function App() {
       }
       showNotice('success', 'อัปเดตรายชื่อผู้สรุป (Summarized by) เรียบร้อย');
     } catch (error) {
-      handleFirestoreError(
+      logFirestoreError(
         error,
         hasCloudSummarizerCatalog ? OperationType.UPDATE : OperationType.CREATE,
         summarizerCatalogPath,
+      );
+      showNotice(
+        'error',
+        `บันทึกรายชื่อผู้สรุปในเครื่องแล้ว แต่ซิงค์ขึ้น Cloud ไม่สำเร็จ (${getFriendlyFirestoreErrorMessage(error)})`,
       );
     }
   };
@@ -1506,10 +1684,14 @@ export default function App() {
       }
       showNotice('success', 'อัปเดตรายชื่อผู้เยี่ยม (visit by) เรียบร้อย');
     } catch (error) {
-      handleFirestoreError(
+      logFirestoreError(
         error,
         hasCloudVisitorCatalog ? OperationType.UPDATE : OperationType.CREATE,
         visitorCatalogPath,
+      );
+      showNotice(
+        'error',
+        `บันทึกรายชื่อผู้เยี่ยมในเครื่องแล้ว แต่ซิงค์ขึ้น Cloud ไม่สำเร็จ (${getFriendlyFirestoreErrorMessage(error)})`,
       );
     }
   };
@@ -1586,10 +1768,14 @@ export default function App() {
       }
       showNotice('success', 'อัปเดตรายการสาขาเรียบร้อย');
     } catch (error) {
-      handleFirestoreError(
+      logFirestoreError(
         error,
         hasCloudSpecialtyCatalog ? OperationType.UPDATE : OperationType.CREATE,
         specialtyCatalogPath,
+      );
+      showNotice(
+        'error',
+        `บันทึกรายการสาขาในเครื่องแล้ว แต่ซิงค์ขึ้น Cloud ไม่สำเร็จ (${getFriendlyFirestoreErrorMessage(error)})`,
       );
     }
   };
@@ -2011,17 +2197,23 @@ export default function App() {
 
   // Flush pending writes on tab hide/network return; avoid duplicate full-collection reads when live onSnapshot is healthy
   useEffect(() => {
-    if (!authReady || !user || !isEmailVerified) return;
-
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
         lastHiddenAtRef.current = Date.now();
-        flushPendingCloudSave();
+        flushLocalStorageCaches();
+        if (authReady && user && isEmailVerified) {
+          flushPendingCloudSave();
+        }
         return;
       }
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && authReady && user && isEmailVerified) {
         const awayMs = lastHiddenAtRef.current ? Date.now() - lastHiddenAtRef.current : 0;
         const sinceLastPull = Date.now() - lastForegroundPullAtRef.current;
+        if (awayMs >= 60000) {
+          void (auth.currentUser ?? user).getIdToken().catch(() => {
+            // Ignore silent token refresh error when offline
+          });
+        }
         const needsRecoveryPull = Boolean(cloudError) || cloudRecordsRef.current.length === 0;
         if (needsRecoveryPull && awayMs >= 15000 && sinceLastPull >= 15000) {
           lastForegroundPullAtRef.current = Date.now();
@@ -2031,6 +2223,7 @@ export default function App() {
     };
 
     const handleOnline = () => {
+      if (!authReady || !user || !isEmailVerified) return;
       flushPendingCloudSave();
       autoSyncedUidRef.current = null;
       lastForegroundPullAtRef.current = Date.now();
@@ -2038,7 +2231,10 @@ export default function App() {
     };
 
     const handlePageHide = () => {
-      flushPendingCloudSave();
+      flushLocalStorageCaches();
+      if (authReady && user && isEmailVerified) {
+        flushPendingCloudSave();
+      }
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -2143,7 +2339,7 @@ export default function App() {
     }
     setUser(latestUser);
     setIsEmailVerified(isCloudAuthorizedUser(latestUser));
-    setAllowOfflineBypass(false);
+    updateAllowOfflineBypass(false);
     setIsAuthModalOpen(false);
     setCloudError(null);
     setCloudRetryNonce((n) => n + 1);
@@ -2152,8 +2348,10 @@ export default function App() {
 
   const handleGoogleRedirectSignIn = async () => {
     try {
+      markPendingGoogleRedirect(true);
       await signInWithRedirect(auth, googleProvider);
     } catch (error) {
+      markPendingGoogleRedirect(false);
       const msg = getFriendlyAuthErrorMessage(error);
       showNotice('error', msg);
       throw error;
@@ -2168,13 +2366,15 @@ export default function App() {
       }
     } catch (error) {
       const code = getFirestoreErrorCode(error);
-      // Outside the AI Studio iframe (e.g. mobile Safari/Chrome after QR scan),
-      // automatically fall back to full-page redirect if the browser blocks popups.
+      // Outside AI Studio iframe on Android/Desktop (not iOS Safari where ITP blocks cross-origin redirects),
+      // fall back to full-page redirect if the browser blocks popups.
       if (
         !isRunningInIframe() &&
+        !isIosOrIpadOs() &&
         (code === 'auth/popup-blocked' ||
           code === 'auth/operation-not-supported-in-this-environment')
       ) {
+        markPendingGoogleRedirect(true);
         await signInWithRedirect(auth, googleProvider);
         return;
       }
@@ -2205,9 +2405,10 @@ export default function App() {
   const handleSignOut = async () => {
     try {
       flushPendingCloudSave();
+      flushLocalStorageCaches();
       await signOut(auth);
       setIsEmailVerified(false);
-      setAllowOfflineBypass(false);
+      updateAllowOfflineBypass(false);
       setIsAuthModalOpen(false);
       showNotice('success', 'ออกจากระบบแล้ว');
     } catch (error) {
@@ -3060,10 +3261,12 @@ export default function App() {
           user={user}
           initialError={cloudError}
           onGoogleSignIn={handleGoogleSignIn}
-          onGoogleRedirectSignIn={!isRunningInIframe() ? handleGoogleRedirectSignIn : undefined}
+          onGoogleRedirectSignIn={
+            !isRunningInIframe() && !isIosOrIpadOs() ? handleGoogleRedirectSignIn : undefined
+          }
           onAuthSuccess={handleAuthSuccess}
           onSignOut={handleSignOut}
-          onContinueOffline={() => setAllowOfflineBypass(true)}
+          onContinueOffline={() => updateAllowOfflineBypass(true)}
           onOpenShareQr={() => setIsShareQrOpen(true)}
         />
         <ShareQrModal
@@ -4353,7 +4556,9 @@ export default function App() {
           user={user}
           initialError={cloudError}
           onGoogleSignIn={handleGoogleSignIn}
-          onGoogleRedirectSignIn={!isRunningInIframe() ? handleGoogleRedirectSignIn : undefined}
+          onGoogleRedirectSignIn={
+            !isRunningInIframe() && !isIosOrIpadOs() ? handleGoogleRedirectSignIn : undefined
+          }
           onAuthSuccess={handleAuthSuccess}
           onSignOut={handleSignOut}
           onOpenShareQr={() => setIsShareQrOpen(true)}

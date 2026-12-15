@@ -759,8 +759,7 @@ export function MonthlyProductivitySection({
 
   const headlineRows = useMemo(() => {
     if (activeMonth !== 'ALL') {
-      const matched = allMonthlyRows.filter((r) => r.monthKey === activeMonth);
-      if (matched.length > 0) return matched;
+      return allMonthlyRows.filter((r) => r.monthKey === activeMonth);
     }
     return datedRows.length > 0 ? datedRows : allMonthlyRows;
   }, [activeMonth, allMonthlyRows, datedRows]);
